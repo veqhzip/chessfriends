@@ -5,7 +5,10 @@ import { analyzeGame, CLASSES, ANALYSIS_VERSION, winPct, evalText, uciToSan, acc
 import { moveComment, brilliantSteps } from '../chess/explain.js';
 import { Board } from '../ui/board.js';
 import { moveSound } from '../ui/sounds.js';
+import { openModal } from '../ui/modal.js';
 import { reviewHtml } from '../ui/review.js';
+import { startBotGame, lastLevel } from './bot.js';
+import { BOT_LEVELS } from '../chess/engine.js';
 import { shareGame } from '../ui/share.js';
 import { OPENINGS, lineMoves } from '../chess/openings.js';
 
@@ -40,6 +43,7 @@ function layout() {
   <div class="board-wrap"><div class="evalbar" id="ev"><i></i></div><div id="board"></div></div>
   <div class="box" id="cm" style="margin-top:8px"></div>
   <div class="ctrl"><button data-n="first">⏮</button><button data-n="prev">◀</button><button data-n="next">▶</button><button data-n="last">⏭</button></div>
+  <button class="btn ghost" id="vsbot" style="margin:0 16px 8px;width:calc(100% - 32px)">🤖 Jouer cette position contre l'ordi</button>
   <div class="mlist" id="ml"></div>
   <div class="box" id="theo" style="display:none"></div>
   <div class="box" id="sum"></div>
@@ -49,6 +53,7 @@ function layout() {
   root.querySelector('#board').classList.add('sm');
   root.querySelectorAll('[data-n]').forEach(b => b.onclick = () => nav(b.dataset.n));
   root.querySelector('#share').onclick = () => shareGame(g);
+  root.querySelector('#vsbot').onclick = vsBot;
 }
 
 function nav(n) {
@@ -67,7 +72,7 @@ function draw() {
   if (!board) return;
   const a = g.analysis && g.analysis.v === ANALYSIS_VERSION ? g.analysis : null;
   const me = state.user.uid; const myCol = colorOf(g) || 'w';
-  const c = chessFromMoves(g.moves.slice(0, ply));
+  const c = chessFromMoves(g.moves.slice(0, ply), g.startFen);
   const hist = c.history({ verbose: true }); const last = hist[hist.length - 1];
   const i = ply - 1; // coup affiché
   const cls = a && i >= 0 ? a.classes[i] : null;
@@ -89,7 +94,7 @@ function draw() {
   if (i < 0) cm.innerHTML = `<div class="mv"><div class="ico" style="background:#64748b">♟</div><div><b>Position de départ</b><small>${a?.book ? 'Ouverture : ' + esc(a.book) : 'Avance coup par coup avec ▶.'}</small></div></div>`;
   else if (!a) cm.innerHTML = `<div class="mv"><div class="ico" style="background:#64748b">…</div><div><b>${moveLabel(i, g.moves[i])}</b><small>L'analyse arrive…</small></div></div>`;
   else {
-    const K = CLASSES[cls]; const before = chessFromMoves(g.moves.slice(0, i));
+    const K = CLASSES[cls]; const before = chessFromMoves(g.moves.slice(0, i), g.startFen);
     const bestSan = a.evals[i].best ? uciToSan(before.fen(), [a.evals[i].best], 1)[0] : null;
     const nextMate = a.evals[ply]?.mate != null && Math.sign(a.evals[ply].mate) === (i % 2 === 0 ? -1 : 1);
     const mover = i % 2 === 0 ? g.white : g.black;
@@ -163,4 +168,17 @@ function drawTheory() {
   el.innerHTML = `<h4>📖 ${esc(name)}</h4><div style="font-size:13px;line-height:1.45">${txt}</div>${jump ? `<button class="pill" id="theo-go" style="margin-top:8px">Voir ce coup</button>` : ''}`;
   el.querySelector('#theo-go')?.addEventListener('click', () => { ply = jump; draw(); root.querySelector('.board-wrap')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
   void me;
+}
+
+// Rejouer la position affichée contre Stockfish (tu gardes ta couleur).
+function vsBot() {
+  const fen = chessFromMoves(g.moves.slice(0, ply), g.startFen).fen();
+  let lvl = Math.max(lastLevel(), 6);
+  const body = () => `<div class="bigico">🤖</div><h2>Rejouer cette position</h2><p>Tu gardes les ${colorOf(g) === 'b' ? 'Noirs' : 'Blancs'}. Choisis la force de l'ordi :</p>
+    <div class="lvls">${BOT_LEVELS.map(b => `<button class="lvl ${b.lvl === lvl ? 'on' : ''}" data-act="lvl" data-l="${b.lvl}"><b>${b.lvl}</b><small>${b.elo}</small></button>`).join('')}</div>
+    <button class="btn" data-act="go" style="margin-top:12px">Jouer</button>`;
+  const m = openModal(body(), { onClick: (a, b, close) => {
+    if (a === 'lvl') { lvl = +b.dataset.l; m.el.querySelector('.sheet').innerHTML = body(); return; }
+    if (a === 'go') { close(); startBotGame({ level: lvl, color: colorOf(g) || 'w', fen }); }
+  } });
 }

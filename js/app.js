@@ -9,6 +9,7 @@ import * as play from './screens/play.js';
 import * as games from './screens/games.js';
 import * as analysis from './screens/analysis.js';
 import * as openings from './screens/openings.js';
+import * as bot from './screens/bot.js';
 import * as trainer from './screens/trainer.js';
 import * as stats from './screens/stats.js';
 import * as settingsScreen from './screens/settings.js';
@@ -18,6 +19,8 @@ const ROUTES = [
   [/^\/?$/, home, 'home'],
   [/^\/new(?:\/(.+))?$/, home, 'home', 'new'],
   [/^\/game\/(.+)$/, play, null],
+  [/^\/bot$/, bot, 'home'],
+  [/^\/bot\/play$/, bot, null, 'play'],
   [/^\/games$/, games, 'games'],
   [/^\/analysis\/([^/]+)(?:\/(\d+))?$/, analysis, 'games'],
   [/^\/openings$/, openings, 'openings'],

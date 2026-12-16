@@ -28,6 +28,7 @@ function draw() {
     <a href="#/settings">${avatar(me, 44)}</a></div>
   <div class="hello">Salut <b>${esc(me.pseudo)}</b> ! Prêt pour un duel ?</div>
   <button class="big" id="new"><div class="ic">⚔️</div><div><b>Nouvelle partie</b><small>Choisis un pote et une cadence</small></div></button>
+  <button class="big alt" id="bot"><div class="ic">🤖</div><div><b>Jouer contre l'ordi</b><small>Stockfish, 8 niveaux · pas besoin de pote</small></div></button>
   <div class="sec">Parties en cours</div>
   ${live.length ? live.map(gameCard).join('') : `<div class="empty">Aucune partie en cours. Lance un duel !</div>`}
   <div class="sec">Mes duels</div>
@@ -36,6 +37,7 @@ function draw() {
     <div class="t"><b>Ajouter un pote</b><small>Ton code ami : <b style="display:inline;font-size:12px">${esc(me.friendCode)}</b></small></div></div>`;
 
   root.querySelector('#new').onclick = () => newGameDialog();
+  root.querySelector('#bot').onclick = () => location.hash = '#/bot';
   root.querySelector('#add').onclick = addFriendDialog;
   root.querySelectorAll('[data-open]').forEach(b => b.onclick = () => location.hash = `#/game/${b.dataset.open}`);
   root.querySelectorAll('[data-accept]').forEach(b => b.onclick = async e => {

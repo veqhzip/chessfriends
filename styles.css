@@ -282,3 +282,13 @@ input{font:inherit;-webkit-user-select:text;user-select:text}
 .rbubble.txt{font-size:18px;font-weight:900;color:#111;padding:8px 14px}
 @keyframes rpop{0%{transform:scale(.3) translateY(10px);opacity:0}12%{transform:scale(1.15);opacity:1}20%{transform:scale(1)}80%{opacity:1}100%{transform:translateY(-14px);opacity:0}}
 .hdr-btn{margin-left:auto;width:40px;height:40px;border-radius:12px;background:var(--card);font-size:20px;flex:none}
+
+/* Ordi */
+.big.alt{margin-top:10px;background:linear-gradient(120deg,#334155,#1e293b);box-shadow:0 5px 0 #0f172a;color:#fff}
+.big.alt small{color:rgba(255,255,255,.75)}
+.lvls{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:6px}
+.lvl{background:#f1f5f9;border-radius:12px;padding:8px 2px;display:flex;flex-direction:column;align-items:center;border:3px solid transparent;color:var(--ink)}
+.lvl b{font-size:18px}.lvl small{font-size:10px;color:var(--muted);font-weight:700}
+.lvl.on{border-color:var(--yellow);background:#fffbe6}
+.lvl-name{margin-top:10px;font-weight:900;font-size:16px;color:var(--ink)}.lvl-name span{font-weight:600;color:var(--muted);font-size:13px}
+.cols{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:6px}.cols .opt{margin:0;justify-content:center;padding:10px 4px;font-size:13px}

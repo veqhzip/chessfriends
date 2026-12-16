@@ -231,7 +231,7 @@ export function resultFor(g, uid = state.user.uid) {
   return g.result.winner === colorOf(g, uid) ? 'V' : 'D';
 }
 
-export const finishedGames = (fun = false) => state.games.filter(g => g.status === 'finished' && isFun(g) === fun).sort((a, b) => (b.finishedAt || 0) - (a.finishedAt || 0));
+export const finishedGames = (fun = false) => state.games.filter(g => g.status === 'finished' && isFun(g) === fun && !g.bot).sort((a, b) => (b.finishedAt || 0) - (a.finishedAt || 0));
 
 export function duelStats(oppUid, fun = false) {
   const gs = finishedGames(fun).filter(g => !oppUid || g.players.includes(oppUid));

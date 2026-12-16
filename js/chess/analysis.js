@@ -100,13 +100,13 @@ async function evalPos(fen, depth) {
   return { cp: r.cp, mate: r.mate, best: r.best, pv: (r.pv || []).slice(0, 8) };
 }
 
-export async function analyzeMoves(moves, onProgress = () => {}) {
-  const c = new Chess(); const fens = [c.fen()]; const verbose = [];
+export async function analyzeMoves(moves, onProgress = () => {}, startFen = null) {
+  const c = startFen ? new Chess(startFen) : new Chess(); const fens = [c.fen()]; const verbose = [];
   for (const m of moves) { verbose.push(c.move(m)); fens.push(c.fen()); }
   await newGame();
   const evals = [];
   for (let i = 0; i < fens.length; i++) { evals.push(await evalPos(fens[i], DEPTH)); onProgress((i + 1) / (fens.length + 2)); }
-  const { bookLen, name } = bookInfo(moves);
+  const { bookLen, name } = startFen ? { bookLen: 0, name: null } : bookInfo(moves);
   const classes = []; const accSum = { w: 0, b: 0 }, accN = { w: 0, b: 0 }; const brill = [];
   for (let i = 0; i < moves.length; i++) {
     const mv = verbose[i]; const col = mv.color;
@@ -151,7 +151,7 @@ const running = new Map();
 export function analyzeGame(g, onProgress) {
   if (running.has(g.id)) { running.get(g.id).listeners.push(onProgress); return running.get(g.id).p; }
   const entry = { listeners: [onProgress] };
-  entry.p = analyzeMoves(g.moves, x => entry.listeners.forEach(l => l && l(x)))
+  entry.p = analyzeMoves(g.moves, x => entry.listeners.forEach(l => l && l(x)), g.startFen || null)
     .then(async a => { await backend.update(`games/${g.id}`, { analysis: a }); return a; })
     .finally(() => running.delete(g.id));
   running.set(g.id, entry);
@@ -162,7 +162,7 @@ export function analyzeGame(g, onProgress) {
 let bgBusy = false;
 export function maybeAnalyzeInBackground() {
   if (bgBusy || !state.user) return;
-  const todo = state.games.filter(g => g.status === 'finished' && !g.mode && g.moves.length >= 2 && (!g.analysis || g.analysis.v !== ANALYSIS_VERSION) && !running.has(g.id))
+  const todo = state.games.filter(g => g.status === 'finished' && !g.mode && !g.bot && g.moves.length >= 2 && (!g.analysis || g.analysis.v !== ANALYSIS_VERSION) && !running.has(g.id))
     .sort((a, b) => (b.finishedAt || 0) - (a.finishedAt || 0));
   if (!todo.length) return;
   bgBusy = true;
