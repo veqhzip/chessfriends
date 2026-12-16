@@ -26,15 +26,19 @@ export class Board {
     return this.orientation === 'w' ? FILES[x] + (8 - y) : FILES[7 - x] + (y + 1);
   }
 
+  // Pendant le tour adverse (premove), on calcule les coups comme si c'était à nous de jouer.
+  isPremoving() { const { premovable, fen } = this.state; return !!premovable && fen.split(' ')[1] !== premovable; }
   legalFrom(sq) {
-    const c = new Chess(this.state.fen);
-    return c.moves({ square: sq, verbose: true });
+    let fen = this.state.fen;
+    if (this.isPremoving()) { const f = fen.split(' '); f[1] = this.state.premovable; f[3] = '-'; fen = f.join(' '); }
+    try { return new Chess(fen).moves({ square: sq, verbose: true }); } catch { return []; }
   }
   canMove(sq) {
-    const { movable, fen } = this.state;
-    if (!movable) return false;
+    const { movable, premovable, fen } = this.state;
     const c = new Chess(fen); const p = c.get(sq);
-    return p && p.color === movable && c.turn() === movable;
+    if (movable) return p && p.color === movable && c.turn() === movable;
+    if (this.isPremoving()) return p && p.color === premovable;
+    return false;
   }
 
   onDown(e) {
@@ -45,7 +49,11 @@ export class Board {
       this.select(sq);
       const img = this.el.querySelector(`[data-sq="${sq}"] img`);
       if (img) this.drag = { sq, img, x0: e.clientX, y0: e.clientY, moved: false };
-    } else { this.selected = null; this.render(); }
+    } else {
+      this.selected = null;
+      if (this.state.premove && this.opts.onPremove) { this.opts.onPremove(null); return; }
+      this.render();
+    }
   }
   onMove(e) {
     if (!this.drag) return;
@@ -67,9 +75,11 @@ export class Board {
   async tryMove(from, to) {
     const mv = this.dests.find(m => m.to === to);
     let promo = 'q';
-    if (mv && mv.promotion) promo = settings().autoQueen ? 'q' : await this.askPromotion(this.state.movable);
+    if (mv && mv.promotion) promo = settings().autoQueen ? 'q' : await this.askPromotion(this.state.movable || this.state.premovable);
+    const pre = this.isPremoving();
     this.selected = null; this.dests = null;
-    if (this.opts.onMove) this.opts.onMove(from, to, promo);
+    if (pre) { if (this.opts.onPremove) this.opts.onPremove({ from, to, promo }); }
+    else if (this.opts.onMove) this.opts.onMove(from, to, promo);
     this.render();
   }
 
@@ -97,7 +107,10 @@ export class Board {
       if (s.lastMove && st.lastMove && st.lastMove.includes(sq)) cls.push('last');
       if (this.selected === sq) cls.push('sel');
       if (st.highlights?.[sq]) cls.push(st.highlights[sq]);
-      const p = c.get(sq);
+      if (st.premove && (st.premove.from === sq || st.premove.to === sq)) cls.push('pre');
+      let p = c.get(sq);
+      if (st.premove && st.premove.from === sq) p = null; // la pièce « part » déjà visuellement
+      if (st.premove && st.premove.to === sq) p = c.get(st.premove.from) || p;
       if (p && p.type === 'k' && c.inCheck() && p.color === c.turn()) cls.push('check');
       const d = dests.find(m => m.to === sq);
       let inner = p ? `<img draggable="false" src="pieces/${set}/${p.color}${p.type.toUpperCase()}.svg" alt="">` : '';

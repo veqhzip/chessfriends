@@ -4,7 +4,7 @@ import { mockBackend } from './mock.js';
 export let backend = mockBackend;
 
 export async function initBackend() {
-  if (firebaseConfig.apiKey) {
+  if (firebaseConfig.apiKey && !new URLSearchParams(location.search).has('local')) {
     const { createFirebaseBackend } = await import('./firebase.js');
     backend = await createFirebaseBackend(firebaseConfig);
   }

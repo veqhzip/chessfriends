@@ -8,10 +8,10 @@ import { Board } from '../ui/board.js';
 import { play, buzz, moveSound } from '../ui/sounds.js';
 import { openModal, confirmBox } from '../ui/modal.js';
 
-let root, g, board, unsub, tick, gameId, lastLen = -1, lastStatus = null, endShown = false, cd = null, myColor;
+let root, g, board, unsub, tick, gameId, lastLen = -1, lastStatus = null, endShown = false, cd = null, myColor, premove = null;
 
 export function render(r, [id]) {
-  root = r; gameId = id; g = null; lastLen = -1; lastStatus = null; endShown = false;
+  root = r; gameId = id; g = null; lastLen = -1; lastStatus = null; endShown = false; premove = null;
   root.innerHTML = `<div style="padding:40px;text-align:center"><span class="spin"></span></div>`;
   unsub = backend.watch(gamePath(id), doc => { if (!doc) { root.innerHTML = '<div class="empty" style="margin-top:40px">Partie introuvable.</div>'; return; } onGame(doc); });
   tick = setInterval(onTick, 100);
@@ -29,9 +29,11 @@ function onGame(doc) {
     moveSound(g.moves[g.moves.length - 1]);
     if (turnOf(g) === myColor) buzz(40);
   }
-  if (lastStatus && lastStatus !== 'finished' && g.status === 'finished') { play('end'); buzz([60, 60, 60]); }
+  if (lastStatus && lastStatus !== 'finished' && g.status === 'finished') { const r = resultFor(g); play(r === 'V' ? 'victory' : r === 'D' ? 'defeat' : 'draw'); buzz([60, 60, 60]); }
   lastLen = g.moves.length; lastStatus = g.status;
+  if (g.status !== 'active') premove = null;
   drawStatic();
+  tryPremove();
 }
 
 function layout() {
@@ -48,7 +50,7 @@ function layout() {
       <button id="b-draw"><i>½</i>Nulle</button>
       <button class="red" id="b-resign"><i>⚑</i>Abandon</button>
     </div>`;
-  board = new Board(root.querySelector('#board'), { orientation: myColor, onMove });
+  board = new Board(root.querySelector('#board'), { orientation: myColor, onMove, onPremove: pm => { premove = pm; drawStatic(); } });
   root.querySelector('#b-pause').onclick = () => { pauseGame(g); };
   root.querySelector('#b-undo').onclick = async () => { await requestUndo(g); toast('Demande envoyée'); };
   root.querySelector('#b-draw').onclick = async () => { if (await confirmBox('Proposer la nulle ?', `${esc(nameOf(opponentOf(g), g))} pourra accepter ou refuser.`, 'Proposer')) { await offerDraw(g); toast('Nulle proposée'); } };
@@ -71,6 +73,18 @@ async function onMove(from, to, promo) {
   lastLen = g.moves.length + 1;
   const res = await makeMove(g, from, to, promo);
   if (!res) drawStatic();
+}
+
+// Joue le premove dès que c'est notre tour (s'il est encore légal).
+async function tryPremove() {
+  if (!premove || !canPlay()) return;
+  const pm = premove; premove = null;
+  const c = chessFromMoves(g.moves);
+  let mv; try { mv = c.move({ from: pm.from, to: pm.to, promotion: pm.promo || 'q' }); } catch { drawStatic(); return; }
+  moveSound(mv.san);
+  board.set({ fen: c.fen(), lastMove: [pm.from, pm.to], movable: null, premove: null });
+  lastLen = g.moves.length + 1;
+  if (!(await makeMove(g, pm.from, pm.to, pm.promo || 'q'))) drawStatic();
 }
 
 function canPlay() {
@@ -106,7 +120,9 @@ function drawStatic() {
   const c = chessFromMoves(g.moves);
   const hist = c.history({ verbose: true }); const last = hist[hist.length - 1];
   root.querySelector('#bw').classList.toggle('blur', !!g.pause);
-  board.set({ fen: c.fen(), lastMove: last ? [last.from, last.to] : null, movable: canPlay() ? myColor : null });
+  const canPre = settings().premove && g.status === 'active' && !g.pause && colorOf(g) && turnOf(g) !== myColor;
+  if (!canPre && !canPlay()) premove = null;
+  board.set({ fen: c.fen(), lastMove: last ? [last.from, last.to] : null, movable: canPlay() ? myColor : null, premovable: canPre ? myColor : null, premove: canPre ? premove : null });
 
   // Liste des coups.
   let ml = '';

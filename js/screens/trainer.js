@@ -101,7 +101,7 @@ function onMove(from, to, promo) {
   let mv; try { mv = c.move({ from, to, promotion: promo }); } catch { return; }
   const expected = line[ply];
   if (mv.san === expected) {
-    play('good'); ply++;
+    moveSound(mv.san); ply++;
     msg = { title: `Bien joué ! ${moveLabel(ply - 1, mv.san)} ✓`, text: ply >= line.length ? '' : 'Le bot réfléchit…' };
     board.set({ fen: c.fen(), lastMove: [from, to], movable: null, highlights: { [to]: 'good' } });
     clearTimeout(timer); timer = setTimeout(step, 500);
@@ -141,7 +141,7 @@ async function finishVariant() {
     text: ok ? 'Zéro faute, bravo !' : 'Elle reviendra dans ta révision du jour.',
     buttons: `<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">${next ? `<button class="pill" data-a="next">${next}</button>` : '<span class="pill">Révision terminée ✓</span>'}<button class="pill grey" data-a="again">Rejouer</button><button class="pill blue" data-a="back">Retour</button></div>`,
   };
-  play(ok ? 'end' : 'notify');
+  play(ok ? 'victory' : 'notify');
   draw();
 }
 

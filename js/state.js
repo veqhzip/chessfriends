@@ -3,7 +3,7 @@ import { backend } from './backend/index.js';
 export const DEFAULT_SETTINGS = {
   theme: 'neon', pieces: 'staunty',
   sound: true, vibrate: true, discreet: false,
-  showMoves: true, lastMove: true, confirmMove: false, autoQueen: true, coords: true, autoPause: true,
+  showMoves: true, lastMove: true, premove: true, confirmMove: false, autoQueen: true, coords: true, autoPause: true,
   showEval: true, photo: 'google',
 };
 
