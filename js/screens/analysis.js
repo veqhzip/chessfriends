@@ -5,6 +5,7 @@ import { analyzeGame, CLASSES, ANALYSIS_VERSION, winPct, evalText, uciToSan } fr
 import { moveComment, brilliantSteps } from '../chess/explain.js';
 import { Board } from '../ui/board.js';
 import { moveSound } from '../ui/sounds.js';
+import { reviewHtml } from '../ui/review.js';
 
 let root, g, board, ply, unsub, progress = 0;
 
@@ -39,6 +40,7 @@ function layout() {
   <div class="ctrl"><button data-n="first">⏮</button><button data-n="prev">◀</button><button data-n="next">▶</button><button data-n="last">⏭</button></div>
   <div class="mlist" id="ml"></div>
   <div class="box" id="sum"></div>
+  <div class="box" id="bilan"><h4>Bilan de la partie</h4><div id="bil"></div></div>
   <div id="prog"></div>`;
   board = new Board(root.querySelector('#board'), { orientation: colorOf(g) || 'w' });
   root.querySelector('#board').classList.add('sm');
@@ -109,8 +111,18 @@ function draw() {
   if (a) {
     const count = k => a.classes.filter((x, j) => x === k && (j % 2 === 0 ? 'w' : 'b') === myCol).length;
     const keys = ['brilliant', 'best', 'excellent', 'good', 'book', 'inaccuracy', 'mistake', 'blunder'];
-    sum.innerHTML = `<h4>Tes coups</h4><div class="stats4">${keys.map(k => `<div class="st"><div class="ico" style="background:${CLASSES[k].color}">${CLASSES[k].sym}</div><b>${count(k)}</b>${CLASSES[k].short}</div>`).join('')}</div>`;
+    sum.innerHTML = `<h4>Tes coups <small style="font-weight:600;color:var(--muted)">· touche une catégorie pour voir le coup</small></h4><div class="stats4">${keys.map(k => `<div class="st${count(k) ? ' go' : ''}" data-k="${k}"><div class="ico" style="background:${CLASSES[k].color}">${CLASSES[k].sym}</div><b>${count(k)}</b>${CLASSES[k].short}</div>`).join('')}</div>`;
+    // Touche une catégorie : on saute à ton prochain coup de ce type (en boucle).
+    sum.querySelectorAll('.st.go').forEach(el => el.onclick = () => {
+      const k = el.dataset.k;
+      const mine = a.classes.map((x, j) => (x === k && (j % 2 === 0 ? 'w' : 'b') === myCol ? j : -1)).filter(j => j >= 0);
+      const nextJ = mine.find(j => j + 1 > ply) ?? mine[0];
+      ply = nextJ + 1; draw();
+      root.querySelector('.board-wrap')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
     sum.style.display = '';
   } else sum.style.display = 'none';
+  root.querySelector('#bilan').style.display = a ? '' : 'none';
+  if (a) root.querySelector('#bil').innerHTML = reviewHtml(g);
   drawProgress();
 }

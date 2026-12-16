@@ -30,7 +30,7 @@ export class Board {
   isPremoving() { const { premovable, fen } = this.state; return !!premovable && fen.split(' ')[1] !== premovable; }
   legalFrom(sq) {
     let fen = this.state.fen;
-    if (this.isPremoving()) { const f = fen.split(' '); f[1] = this.state.premovable; f[3] = '-'; fen = f.join(' '); }
+    if (this.isPremoving()) return premoveDests(fen, sq);
     let ms; try { ms = new Chess(fen).moves({ square: sq, verbose: true }); } catch { ms = []; }
     // Coups en plus (ex. dame cachée), seulement à notre tour.
     if (!this.isPremoving()) for (const m of this.state.extraMoves || []) if (m.from === sq && !ms.some(x => x.to === m.to)) ms.push({ from: m.from, to: m.to, extra: true });
@@ -129,6 +129,29 @@ export class Board {
     if (st.arrow) html += arrowSvg(st.arrow, this.orientation);
     this.el.innerHTML = html;
   }
+}
+
+// Cases possibles pour un premove (comme Lichess) : toutes les cases que la pièce pourrait atteindre,
+// y compris celles occupées par nos propres pièces (pour reprendre si l'adversaire capture).
+function premoveDests(fen, sq) {
+  const c = new Chess(fen); const p = c.get(sq); if (!p) return [];
+  const f0 = FILES.indexOf(sq[0]), r0 = +sq[1]; const out = [];
+  const add = (f, r, extra = {}) => { if (f >= 0 && f < 8 && r >= 1 && r <= 8) out.push({ from: sq, to: FILES[f] + r, ...extra }); };
+  const ray = dirs => dirs.forEach(([df, dr]) => { for (let k = 1; k < 8; k++) add(f0 + df * k, r0 + dr * k); });
+  if (p.type === 'n') [[1, 2], [2, 1], [-1, 2], [-2, 1], [1, -2], [2, -1], [-1, -2], [-2, -1]].forEach(([a, b]) => add(f0 + a, r0 + b));
+  if (p.type === 'b' || p.type === 'q') ray([[1, 1], [1, -1], [-1, 1], [-1, -1]]);
+  if (p.type === 'r' || p.type === 'q') ray([[1, 0], [-1, 0], [0, 1], [0, -1]]);
+  if (p.type === 'k') {
+    for (const a of [-1, 0, 1]) for (const b of [-1, 0, 1]) if (a || b) add(f0 + a, r0 + b);
+    const home = p.color === 'w' ? 1 : 8;
+    if (r0 === home && f0 === 4) { add(6, home); add(2, home); }
+  }
+  if (p.type === 'p') {
+    const d = p.color === 'w' ? 1 : -1; const last = p.color === 'w' ? 8 : 1; const promo = r0 + d === last ? { promotion: 'q' } : {};
+    add(f0, r0 + d, promo); add(f0 - 1, r0 + d, promo); add(f0 + 1, r0 + d, promo);
+    if (r0 === (p.color === 'w' ? 2 : 7)) add(f0, r0 + 2 * d);
+  }
+  return out;
 }
 
 function arrowSvg([from, to], orient) {

@@ -7,11 +7,14 @@ import {
 import { Board } from '../ui/board.js';
 import { play, buzz, moveSound } from '../ui/sounds.js';
 import { openModal, confirmBox } from '../ui/modal.js';
+import { reviewHtml } from '../ui/review.js';
+import { analyzeGame, ANALYSIS_VERSION } from '../chess/analysis.js';
 
+let viewPly = null, endEl = null, endProg = 0;
 let root, g, board, unsub, tick, gameId, lastLen = -1, lastStatus = null, endShown = false, cd = null, myColor, premove = null;
 
 export function render(r, [id]) {
-  root = r; gameId = id; g = null; lastLen = -1; lastStatus = null; endShown = false; premove = null;
+  root = r; gameId = id; g = null; viewPly = null; endEl = null; endProg = 0; lastLen = -1; lastStatus = null; endShown = false; premove = null;
   root.innerHTML = `<div style="padding:40px;text-align:center"><span class="spin"></span></div>`;
   unsub = backend.watch(gamePath(id), doc => { if (!doc) { root.innerHTML = '<div class="empty" style="margin-top:40px">Partie introuvable.</div>'; return; } onGame(doc); });
   tick = setInterval(onTick, 100);
@@ -26,6 +29,7 @@ function onGame(doc) {
   state.pauseDiscreet = !!g.pause;
   if (first) layout();
   // Son et vibration quand l'adversaire joue.
+  if (lastLen >= 0 && g.moves.length !== lastLen) viewPly = null; // nouveau coup : retour au direct
   if (lastLen >= 0 && g.moves.length > lastLen) {
     moveSound(moveText(g.moves[g.moves.length - 1]));
     if (turnOf(g) === myColor) buzz(40);
@@ -45,7 +49,7 @@ function layout() {
     <div class="board-wrap" id="bw"><div id="board"></div></div>
     <div class="pl" id="me"></div>
     <div id="banners"></div>
-    <div class="moves" id="moves"></div>
+    <div class="mvbar"><button id="mv-prev" aria-label="Coup précédent">‹</button><div class="moves" id="moves"></div><button id="mv-next" aria-label="Coup suivant">›</button></div>
     <div class="acts" id="acts">
       <button class="pz" id="b-pause"><i><span class="pzi"></span></i>Pause</button>
       <button id="b-undo"><i>↶</i>Annuler</button>
@@ -53,6 +57,8 @@ function layout() {
       <button class="red" id="b-resign"><i>⚑</i>Abandon</button>
     </div>`;
   board = new Board(root.querySelector('#board'), { orientation: myColor, onMove, onPremove: pm => { premove = pm; drawStatic(); }, onTap });
+  root.querySelector('#mv-prev').onclick = () => browse(-1);
+  root.querySelector('#mv-next').onclick = () => browse(1);
   root.querySelector('#b-pause').onclick = () => { pauseGame(g); };
   root.querySelector('#b-undo').onclick = async () => { await requestUndo(g); toast('Demande envoyée'); };
   root.querySelector('#b-draw').onclick = async () => { if (await confirmBox('Proposer la nulle ?', `${esc(nameOf(opponentOf(g), g))} pourra accepter ou refuser.`, 'Proposer')) { await offerDraw(g); toast('Nulle proposée'); } };
@@ -75,6 +81,17 @@ async function onMove(from, to, promo) {
   lastLen = g.moves.length + 1;
   const res = await sendMove(() => makeMove(g, from, to, promo));
   if (!res) drawStatic();
+}
+
+// Revoir les coups précédents pendant la partie (null = position en direct).
+function browse(d) {
+  if (!g || g.pause) return;
+  const n = g.moves.length; const cur = viewPly == null ? n : viewPly;
+  const next = Math.max(0, Math.min(n, cur + d));
+  if (next === cur) return;
+  if (d > 0) moveSound(moveText(g.moves[next - 1]));
+  viewPly = next >= n ? null : next;
+  drawStatic();
 }
 
 // Choix du pion dame cachée.
@@ -151,20 +168,30 @@ function drawStatic() {
   root.querySelector('#sub').textContent = `${g.mode ? FUN_BY_ID[g.mode].icon + ' ' + FUN_BY_ID[g.mode].name + ' · ' : ''}${TC_ICON[g.tc.kind]} ${g.tc.label}`;
   root.querySelector('#opp').innerHTML = playerRow(opp, myColor === 'w' ? 'b' : 'w', false);
   root.querySelector('#me').innerHTML = playerRow(state.user.uid, myColor, true);
-  const rep = replayGame(g.moves, g.hq); const c = rep.c;
+  if (viewPly != null && (viewPly >= g.moves.length || g.pause)) viewPly = null;
+  const reviewing = viewPly != null;
+  const rep = replayGame(reviewing ? g.moves.slice(0, viewPly) : g.moves, g.hq); const c = rep.c;
   root.querySelector('#bw').classList.toggle('blur', !!g.pause);
+  root.querySelector('#bw').classList.toggle('review', reviewing);
   const picking = needsPick(g) && colorOf(g) && !g.hq?.[myColor];
   const canPre = settings().premove && g.status === 'active' && !g.pause && !needsPick(g) && colorOf(g) && turnOf(g) !== myColor;
   if (!canPre && !canPlay()) premove = null;
   const myHq = g.mode === 'hidden-queen' ? (needsPick(g) ? g.hq?.[myColor] : rep.hq[myColor]) : null;
   const badges = {}; if (myHq) badges[myHq] = { text: '👑', color: '#f5b301' };
-  const extra = canPlay() && myHq ? revealMoves(c, myHq, myColor) : null;
-  board.set({ fen: c.fen(), lastMove: rep.last, movable: canPlay() ? myColor : null, premovable: canPre ? myColor : null, premove: canPre ? premove : null, badges, extraMoves: extra, pickMode: picking });
+  const extra = canPlay() && myHq && !reviewing ? revealMoves(c, myHq, myColor) : null;
+  if (reviewing) board.set({ fen: c.fen(), lastMove: rep.last, movable: null, premovable: null, premove: null, badges, extraMoves: null, pickMode: false });
+  else board.set({ fen: c.fen(), lastMove: rep.last, movable: canPlay() ? myColor : null, premovable: canPre ? myColor : null, premove: canPre ? premove : null, badges, extraMoves: extra, pickMode: picking });
 
   // Liste des coups.
+  // Coups blancs sur fond blanc, coups noirs sur fond noir ; le coup affiché est entouré.
+  const shown = reviewing ? viewPly : g.moves.length;
   let ml = '';
-  g.moves.forEach((m, i) => { if (i % 2 === 0) ml += `${i / 2 + 1}. `; const t = frSan(moveText(m)) + (m.includes(':') ? '👑' : ''); ml += (i === g.moves.length - 1 ? `<b>${t}</b>` : t) + ' '; if (i % 2 === 1) ml += '&nbsp;'; });
-  const mEl = root.querySelector('#moves'); mEl.innerHTML = ml || '<span style="opacity:.6">Les blancs commencent</span>'; mEl.scrollLeft = mEl.scrollWidth;
+  g.moves.forEach((m, i) => { if (i % 2 === 0) ml += `<span class="n">${i / 2 + 1}.</span>`; const t = frSan(moveText(m)) + (m.includes(':') ? '👑' : ''); ml += `<span class="mvw ${i % 2 === 0 ? 'w' : 'b'}${i === shown - 1 ? ' cur' : ''}" data-v="${i + 1}">${t}</span>`; });
+  const mEl = root.querySelector('#moves'); mEl.innerHTML = ml || '<span style="opacity:.6">Les blancs commencent</span>';
+  mEl.querySelectorAll('[data-v]').forEach(x => x.onclick = () => { if (g.pause) return; const v = +x.dataset.v; viewPly = v >= g.moves.length ? null : v; drawStatic(); });
+  const curEl = mEl.querySelector('.cur'); if (curEl && reviewing) curEl.scrollIntoView({ block: 'nearest', inline: 'center' }); else mEl.scrollLeft = mEl.scrollWidth;
+  root.querySelector('#mv-prev').disabled = !g.moves.length || shown === 0 || !!g.pause;
+  root.querySelector('#mv-next').disabled = !reviewing || !!g.pause;
   mEl.classList.toggle('blur', !!g.pause);
   if (g.pause) mEl.style.filter = 'blur(6px)'; else mEl.style.filter = '';
 
@@ -204,6 +231,7 @@ function drawStatic() {
 
   drawPause();
   if (g.status === 'finished' && !endShown) { endShown = true; showEnd(); }
+  updateReview();
   onTick();
 }
 
@@ -261,6 +289,11 @@ function onTick() {
   } else if (cd) { cd.remove(); cd = null; if (g.status === 'active') drawStatic(); }
 }
 
+function updateReview() {
+  const el = endEl?.querySelector('#rvbox'); if (!el || !g) return;
+  el.innerHTML = reviewHtml(g, endProg);
+}
+
 function showEnd() {
   const r = resultFor(g); const opp = opponentOf(g);
   const title = r === 'V' ? 'Victoire !' : r === 'D' ? 'Défaite' : 'Partie nulle';
@@ -270,9 +303,9 @@ function showEnd() {
   const oppRematch = g.rematchId && state.games.find(x => x.id === g.rematchId && x.createdBy !== state.user.uid);
   const oppCol = myColor === 'w' ? 'b' : 'w';
   const hqInfo = g.mode === 'hidden-queen' && g.hq?.[oppCol] ? `<p style="margin-top:-4px">👑 Sa dame cachée était le pion ${g.hq[oppCol]} · la tienne : ${g.hq[myColor] || '—'}</p>` : '';
-  openModal(`<div style="font-size:64px;line-height:1.1">${emoji}</div><h2>${title}</h2><p>${reason}${r === 'D' ? ` · ${esc(nameOf(opp, g))} te nargue` : ''}</p>${hqInfo}
+  const m = openModal(`<div style="font-size:64px;line-height:1.1">${emoji}</div><h2>${title}</h2><p>${reason}${r === 'D' ? ` · ${esc(nameOf(opp, g))} te nargue` : ''}</p>${hqInfo}
     <button class="btn" data-act="rematch">${oppRematch ? '🔁 Rejoindre la revanche' : '🔁 Revanche'}</button>
-    ${g.mode ? '' : '<button class="btn green" data-act="analyse">🔍 Analyser la partie</button>'}
+    ${g.mode || g.moves.length < 2 ? '' : '<div id="rvbox"></div><button class="btn green" data-act="analyse">🔍 Voir l\'analyse coup par coup</button>'}
     <button class="btn ghost" data-act="home">Retour au menu</button>`, {
     onClick: async (a, b, close) => {
       close();
@@ -287,5 +320,10 @@ function showEnd() {
       if (a === 'analyse') location.hash = `#/analysis/${g.id}`;
       if (a === 'home') location.hash = '#/';
     },
-  }).el.classList.add('endm');
+  });
+  m.el.classList.add('endm'); endEl = m.el;
+  if (!g.mode && g.moves.length >= 2) {
+    updateReview();
+    if (!g.analysis || g.analysis.v !== ANALYSIS_VERSION) analyzeGame(g, p => { endProg = p; updateReview(); }).catch(e => console.warn(e));
+  }
 }

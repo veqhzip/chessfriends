@@ -1,5 +1,5 @@
 // Cache hors ligne : l'appli s'ouvre vite, et le moteur (7 Mo) n'est téléchargé qu'une fois.
-const CACHE = 'chessfriends-v6';
+const CACHE = 'chessfriends-v7';
 self.addEventListener('install', e => { self.skipWaiting(); });
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
