@@ -77,28 +77,36 @@ async function onMove(from, to, promo) {
   const p = list[cur]; const col = colorOf(p.g);
   const c = new Chess(p.fen); let mv; try { mv = c.move({ from, to, promotion: promo }); } catch { return; }
   moveSound(mv.san);
+  // On affiche tout de suite le coup joué sur l'échiquier.
+  board.set({ fen: c.fen(), movable: null, lastMove: [from, to], highlights: {}, arrow: null });
   const uci = from + to + (mv.promotion || '');
   let good = uci === p.best || uci.slice(0, 4) === p.best.slice(0, 4);
   if (!good) {
     // Un autre coup peut être aussi bon : on vérifie avec Stockfish.
-    stateP = 'check'; board.set({ fen: c.fen(), movable: null, lastMove: [from, to] }); msg('…', 'Stockfish vérifie ton coup…');
+    stateP = 'check'; msg('…', 'Stockfish vérifie ton coup…');
     const e = await evaluate(c.fen(), 12);
     good = winFor(e, col) >= winFor(p.evalBefore, col) - 3;
     stateP = 'play';
   }
-  if (good) return success(mv.san);
+  if (good) return success(mv.san, c, uci);
   tries++; play('error');
   board.set({ fen: c.fen(), movable: null, lastMove: [from, to], highlights: { [to]: 'bad' } });
   msg('Pas ça…', tries >= 2 ? 'Regarde la solution ou réessaie.' : 'Ce coup ne fait pas mieux. Réessaie !');
   setTimeout(() => { if (board && stateP === 'play') board.set({ fen: p.fen, movable: col, lastMove: null, highlights: {} }); }, 900);
 }
 
-async function success(san) {
+async function success(san, after, uci) {
   const p = list[cur]; stateP = 'done';
   await record(p.key, tries === 0 ? 'ok' : 'ok');
   play('victory');
   const c = new Chess(p.fen); const b = c.move({ from: p.best.slice(0, 2), to: p.best.slice(2, 4), promotion: p.best[4] || 'q' });
-  board.set({ movable: null, highlights: {} });
+  board.set({ movable: null, highlights: { [uci.slice(2, 4)]: 'good' } });
+  // Si c'était le coup de Stockfish, on montre aussi la réponse adverse attendue.
+  const reply = uci.slice(0, 4) === p.best.slice(0, 4) ? p.evalBefore.pv?.[1] : null;
+  if (reply) setTimeout(() => {
+    if (!board || stateP !== 'done') return;
+    try { const r = after.move({ from: reply.slice(0, 2), to: reply.slice(2, 4), promotion: reply[4] || 'q' }); moveSound(r.san); board.set({ fen: after.fen(), lastMove: [r.from, r.to], highlights: {} }); } catch {}
+  }, 900);
   msg('Bravo ! 🎉', `${frSan(san)} ${b.san === san ? 'était le meilleur coup' : `est aussi bon que le meilleur coup (${frSan(b.san)})`}. Dans la partie, tu avais joué ${frSan(p.played)}.`);
   root.querySelector('#btns').style.display = 'none'; root.querySelector('#after').style.display = '';
 }
