@@ -237,7 +237,7 @@ input{font:inherit;-webkit-user-select:text;user-select:text}
 .moves .mvw.w{background:#f8fafc;color:#111}
 .moves .mvw.b{background:#0b0f19;color:#fff;border-color:rgba(255,255,255,.18)}
 .moves .mvw.cur{border-color:var(--yellow);box-shadow:0 0 0 1px var(--yellow)}
-.board-wrap.review .board{box-shadow:0 0 0 3px var(--yellow),0 8px 20px rgba(0,0,0,.3)}
+.board-wrap.review .board::after{content:'';position:absolute;inset:0;border:3px solid var(--yellow);pointer-events:none;z-index:30}
 
 /* Bilan de fin de partie */
 .endm .sheet{max-height:92vh;overflow-y:auto}
@@ -265,3 +265,10 @@ input{font:inherit;-webkit-user-select:text;user-select:text}
 .vrow .t{flex:1;min-width:0}.vrow b{display:block;font-size:14px}
 .vrow code{display:block;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .vgroup.single{padding:2px 10px}.vgroup.single .vrow{border-top:0}
+
+/* Échiquier bord à bord sur téléphone (le plus grand possible) */
+.board-wrap{padding:0}
+.board,.board.sm{width:min(100vw,600px);border:0;border-radius:0;box-shadow:none}
+@media (min-width:600px){.board,.board.sm{border-radius:12px}}
+.board-wrap:has(.evalbar){padding:0 6px}
+.board-wrap:has(.evalbar) .board{width:min(calc(100vw - 30px),570px);border-radius:6px}
