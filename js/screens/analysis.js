@@ -1,7 +1,7 @@
 import { backend } from '../backend/index.js';
 import { state, esc, nameOf, TC_ICON, frSan, moveLabel, settings } from '../state.js';
 import { chessFromMoves, colorOf, opponentOf, resultFor } from '../chess/game.js';
-import { analyzeGame, CLASSES, ANALYSIS_VERSION, winPct, evalText, uciToSan } from '../chess/analysis.js';
+import { analyzeGame, CLASSES, ANALYSIS_VERSION, winPct, evalText, uciToSan, accOf } from '../chess/analysis.js';
 import { moveComment, brilliantSteps } from '../chess/explain.js';
 import { Board } from '../ui/board.js';
 import { moveSound } from '../ui/sounds.js';
@@ -78,7 +78,7 @@ function draw() {
   if (a) { const w = winPct(a.evals[ply]); const top = myCol === 'w' ? 100 - w : w; ev.querySelector('i').style.height = `${top}%`; ev.style.flexDirection = 'column'; ev.style.background = '#fff'; ev.querySelector('i').style.background = '#1b1b1b'; if (myCol === 'b') { ev.style.background = '#1b1b1b'; ev.querySelector('i').style.background = '#fff'; } }
 
   const opp = opponentOf(g);
-  root.querySelector('#prec').innerHTML = a ? `<span>${esc(nameOf(g.white, g))} <b>${a.acc.w ?? '—'} %</b></span><span>${esc(nameOf(g.black, g))} <b>${a.acc.b ?? '—'} %</b></span>` : '';
+  root.querySelector('#prec').innerHTML = a ? `<span>${esc(nameOf(g.white, g))} <b>${accOf(a).w ?? '—'} %</b></span><span>${esc(nameOf(g.black, g))} <b>${accOf(a).b ?? '—'} %</b></span>` : '';
 
   // Commentaire du coup.
   const cm = root.querySelector('#cm');

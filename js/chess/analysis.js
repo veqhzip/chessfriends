@@ -26,6 +26,30 @@ export function winPct(e) { // % de gain pour les Blancs
   return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * e.cp)) - 1);
 }
 export const winFor = (e, color) => (color === 'w' ? winPct(e) : 100 - winPct(e));
+// Précision façon Lichess : moyenne pondérée par la tension de la partie + moyenne harmonique (pénalise les gros ratés).
+export function lichessAcc(evals, n) {
+  const W = evals.map(e => winPct(e)); if (n < 1) return { w: null, b: null };
+  const ws = Math.max(2, Math.min(8, Math.floor(n / 10)));
+  const std = xs => { const m = xs.reduce((s, x) => s + x, 0) / xs.length; return Math.sqrt(xs.reduce((s, x) => s + (x - m) ** 2, 0) / xs.length); };
+  const weights = []; for (let i = 0; i < n; i++) { const st = Math.max(0, Math.min(i - ws + 2, W.length - ws)); weights.push(Math.max(0.5, Math.min(12, std(W.slice(st, st + ws))))); }
+  const out = {};
+  for (const col of ['w', 'b']) {
+    const accs = [], wts = [];
+    for (let i = 0; i < n; i++) {
+      if ((i % 2 === 0 ? 'w' : 'b') !== col || W[i + 1] == null) continue;
+      const before = col === 'w' ? W[i] : 100 - W[i], after = col === 'w' ? W[i + 1] : 100 - W[i + 1];
+      accs.push(moveAccuracy(Math.max(0, before - after))); wts.push(weights[i]);
+    }
+    if (!accs.length) { out[col] = null; continue; }
+    const wm = accs.reduce((s, x, k) => s + x * wts[k], 0) / wts.reduce((s, x) => s + x, 0);
+    const hm = accs.length / accs.reduce((s, x) => s + 1 / Math.max(x, 10), 0);
+    out[col] = Math.round((wm + hm) / 2);
+  }
+  return out;
+}
+// Précision d'une analyse (recalculée façon Lichess pour les anciennes analyses).
+export function accOf(a) { if (!a) return { w: null, b: null }; if (a.accMethod === 'lichess') return a.acc; return lichessAcc(a.evals || [], (a.classes || []).length); }
+
 export const moveAccuracy = loss => Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * loss) - 3.1669));
 
 export function evalText(e, color = 'w') {
@@ -119,8 +143,8 @@ export async function analyzeMoves(moves, onProgress = () => {}) {
     b.afterReply = { cp: evals[b.ply + 1].cp, mate: evals[b.ply + 1].mate };
   }
   onProgress(1);
-  const acc = { w: accN.w ? Math.round(accSum.w / accN.w) : null, b: accN.b ? Math.round(accSum.b / accN.b) : null };
-  return { v: ANALYSIS_VERSION, depth: DEPTH, evals: evals.map(e => ({ cp: e.cp, mate: e.mate, matedSide: e.matedSide || null, best: e.best, pv: e.pv.slice(0, 4) })), classes, acc, brill, book: name };
+  const acc = lichessAcc(evals, moves.length);
+  return { v: ANALYSIS_VERSION, depth: DEPTH, evals: evals.map(e => ({ cp: e.cp, mate: e.mate, matedSide: e.matedSide || null, best: e.best, pv: e.pv.slice(0, 4) })), classes, acc, accMethod: 'lichess', brill, book: name };
 }
 
 const running = new Map();

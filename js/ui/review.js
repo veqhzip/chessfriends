@@ -1,7 +1,7 @@
 // Bilan de partie façon chess.com : précision et types de coups pour les deux joueurs.
 import { state, esc, avatar, nameOf, profileOf } from '../state.js';
 import { colorOf, opponentOf } from '../chess/game.js';
-import { CLASSES, ANALYSIS_VERSION } from '../chess/analysis.js';
+import { CLASSES, ANALYSIS_VERSION, accOf } from '../chess/analysis.js';
 
 const KEYS = ['brilliant', 'best', 'excellent', 'good', 'book', 'inaccuracy', 'mistake', 'blunder'];
 
@@ -12,7 +12,7 @@ export function reviewHtml(g, progress = 0) {
   const myCol = colorOf(g) || 'w'; const opCol = myCol === 'w' ? 'b' : 'w';
   const count = (k, col) => a.classes.filter((x, j) => x === k && (j % 2 === 0 ? 'w' : 'b') === col).length;
   const head = (uid, p) => `<div class="rv-p">${avatar(p || { pseudo: nameOf(uid, g) }, 34)}<b>${esc(nameOf(uid, g))}</b></div>`;
-  const accBox = col => `<span class="rv-acc ${col}">${a.acc[col] ?? '—'}</span>`;
+  const accBox = col => `<span class="rv-acc ${col}">${accOf(a)[col] ?? '—'}</span>`;
   return `<div class="rv">
     <div class="rv-row rv-top">${head(me, state.profile)}<span></span>${head(opp, profileOf(opp))}</div>
     <div class="rv-row"><div>${accBox(myCol)}</div><span class="rv-lbl">Précision</span><div>${accBox(opCol)}</div></div>

@@ -1,6 +1,7 @@
 import { state, esc, avatar, profileOf, nameOf, TC_ICON, TC_NAME, fmtDate, frSan, moveLabel } from '../state.js';
 import { duelStats, finishedGames, opponentOf, colorOf, streakText, chessFromMoves } from '../chess/game.js';
 import { brilliantSteps } from '../chess/explain.js';
+import { accOf } from '../chess/analysis.js';
 import { Board } from '../ui/board.js';
 import { moveSound } from '../ui/sounds.js';
 import { Chess } from '../lib/chess.js';
@@ -41,7 +42,7 @@ function favOpening() {
 
 function drawStats() {
   const s = duelStats(null);
-  const accs = finishedGames().map(g => g.analysis?.acc?.[colorOf(g)]).filter(x => x != null);
+  const accs = finishedGames().map(g => (g.analysis ? accOf(g.analysis)[colorOf(g)] : null)).filter(x => x != null);
   const accAvg = accs.length ? Math.round(accs.reduce((a, b) => a + b, 0) / accs.length) : null;
   const opps = [...new Set([...(state.profile.friends || []), ...finishedGames().map(g => opponentOf(g))])];
   const br = myBrilliants();
