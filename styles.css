@@ -324,3 +324,5 @@ body::before{content:'';position:fixed;top:0;left:0;right:0;height:calc(var(--sa
 .nbadge.big-b{position:static;min-width:26px;height:26px;border-radius:13px;font-size:14px;box-shadow:none}
 #nav a{opacity:1;color:rgba(255,255,255,.55)}#nav a i{opacity:.55}#nav a.on{color:var(--yellow)}#nav a.on i{opacity:1}
 .board,.board *{touch-action:none}
+/* iOS (appli installée) : si la page est moins haute que l'écran, l'iPhone rétrécit la zone de l'appli (bande en bas). On garde toujours la page 1 px plus haute que l'écran : invisible, et iOS reste en plein écran. */
+#app{box-sizing:border-box;min-height:calc(100vh + 1px);min-height:calc(100lvh + 1px)}
