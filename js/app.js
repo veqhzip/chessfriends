@@ -117,7 +117,15 @@ document.addEventListener('visibilitychange', () => {
   for (const g of state.games) if (g.status === 'active' && !g.pause && colorOf(g)) pauseGame(g);
 });
 
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+// Mises à jour : on vérifie au lancement et à chaque retour dans l'appli, et on recharge dès qu'une nouvelle version est prête.
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  const hadController = !!navigator.serviceWorker.controller; let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloaded) { reloaded = true; location.reload(); } });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+    reg.update().catch(() => {});
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+  }).catch(() => {});
+}
 
 // Pas de zoom au double-toucher ni au pincement (iPhone).
 document.addEventListener('dblclick', e => e.preventDefault(), { passive: false });
