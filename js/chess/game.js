@@ -5,13 +5,62 @@ import { state, TIME_CONTROLS, nameOf } from '../state.js';
 const now = () => backend.now();
 export const gamePath = id => `games/${id}`;
 
+// ---------- Modes Fun ----------
+export const FUN_MODES = [
+  { id: 'hidden-queen', name: 'Dame cachée', icon: '👑', desc: 'Chacun choisit en secret un pion qui est en fait une dame. Il joue comme un pion, et tu peux le révéler à tout moment en le jouant comme une dame.' },
+];
+export const FUN_BY_ID = Object.fromEntries(FUN_MODES.map(m => [m.id, m]));
+export const isFun = g => !!g?.mode;
+
+// Coups spéciaux stockés dans g.moves : « R:e2e5|Qe5 » (dame cachée révélée), « K:e2e8|Qxe8 » (roi capturé).
+export const moveText = m => (m.includes('|') ? m.split('|')[1] : m);
+const other = col => (col === 'w' ? 'b' : 'w');
+function revealOn(c, sq, col) { c.remove(sq); c.put({ type: 'q', color: col }, sq); }
+function kingSq(c, col) { for (const row of c.board()) for (const p of row) if (p && p.type === 'k' && p.color === col) return p.square; return null; }
+
+// Rejoue la partie et suit les pions dame cachée (hq = case actuelle, null si révélée, promue ou prise).
+export function replayGame(moves, hqStart = null) {
+  const c = new Chess(); const hq = { w: hqStart?.w || null, b: hqStart?.b || null }; const events = []; let last = null;
+  (moves || []).forEach((m, i) => {
+    const col = c.turn();
+    if (m.startsWith('K:')) { last = [m.slice(2, 4), m.slice(4, 6)]; events.push({ ply: i, type: 'king', color: col, sq: m.slice(2, 4) }); return; }
+    let mv;
+    if (m.startsWith('R:')) {
+      const from = m.slice(2, 4), to = m.slice(4, 6);
+      revealOn(c, from, col); mv = c.move({ from, to }); hq[col] = null;
+      events.push({ ply: i, type: 'reveal', color: col, sq: from, to });
+    } else {
+      mv = c.move(m);
+      if (hq[col] && hq[col] === mv.from) hq[col] = mv.promotion ? null : mv.to;
+    }
+    last = [mv.from, mv.to];
+    const opp = other(col);
+    const capSq = mv.flags.includes('e') ? mv.to[0] + mv.from[1] : mv.to;
+    if (mv.captured && hq[opp] === capSq) { hq[opp] = null; events.push({ ply: i, type: 'captured', color: opp, sq: capSq }); }
+  });
+  return { c, hq, events, last };
+}
+
+// Coups possibles de la dame cachée (hors coups normaux de pion), dont la capture du roi.
+export function revealMoves(c, sq, col) {
+  if (!sq) return [];
+  const p = c.get(sq); if (!p || p.type !== 'p' || p.color !== col) return [];
+  const pawnTos = new Set(c.moves({ square: sq, verbose: true }).map(m => m.to));
+  const c2 = new Chess(c.fen()); revealOn(c2, sq, col);
+  const k = kingSq(c2, other(col));
+  const out = c2.moves({ square: sq, verbose: true }).filter(m => !pawnTos.has(m.to) && m.to !== k).map(m => ({ from: sq, to: m.to, san: m.san }));
+  if (k && c2.attackers(k, col).includes(sq)) out.push({ from: sq, to: k, san: `Qx${k}`, king: true });
+  return out;
+}
+
 export function chessFromMoves(moves) {
+  if ((moves || []).some(m => m.includes(':'))) return replayGame(moves).c;
   const c = new Chess();
   for (const m of moves || []) c.move(m);
   return c;
 }
 
-export async function createGame(oppUid, tcId, { rematchOf = null, whiteUid = null } = {}) {
+export async function createGame(oppUid, tcId, { rematchOf = null, whiteUid = null, mode = null } = {}) {
   const me = state.user.uid;
   const tc = TIME_CONTROLS.find(t => t.id === tcId) || TIME_CONTROLS[1];
   const white = whiteUid || (Math.random() < 0.5 ? me : oppUid);
@@ -25,12 +74,13 @@ export async function createGame(oppUid, tcId, { rematchOf = null, whiteUid = nu
     pause: null, resumeAt: null, drawOffer: null, undoReq: null, result: null,
     createdAt: now(), startedAt: null, finishedAt: null, lastMoveAt: null, analysis: null, rematchOf, rematchId: null,
   };
+  if (mode) { game.mode = mode; if (mode === 'hidden-queen') game.hq = { w: null, b: null }; }
   return backend.add('games', game);
 }
 
 export async function acceptGame(g) {
   await backend.update(gamePath(g.id), {
-    status: 'active', startedAt: now(), turnStart: now(),
+    status: 'active', startedAt: now(), turnStart: g.mode === 'hidden-queen' ? null : now(),
     [`names.${state.user.uid}`]: state.profile.pseudo, [`emojis.${state.user.uid}`]: state.profile.emoji || '😎',
   });
 }
@@ -39,13 +89,22 @@ export const declineGame = g => backend.update(gamePath(g.id), { status: 'declin
 export const colorOf = (g, uid = state.user.uid) => (g.white === uid ? 'w' : g.black === uid ? 'b' : null);
 export const opponentOf = (g, uid = state.user.uid) => g.players.find(p => p !== uid);
 export const turnOf = g => (g.moves.length % 2 === 0 ? 'w' : 'b');
-export const isMyTurn = g => g.status === 'active' && !g.pause && turnOf(g) === colorOf(g);
+export const needsPick = g => g.mode === 'hidden-queen' && g.status === 'active' && !(g.hq?.w && g.hq?.b);
+export const isMyTurn = g => g.status === 'active' && !g.pause && !needsPick(g) && turnOf(g) === colorOf(g);
+
+// Choix secret du pion dame cachée. La pendule démarre quand les deux ont choisi.
+export async function pickHidden(g, sq) {
+  const col = colorOf(g); if (!col || g.hq?.[col]) return;
+  const patch = { [`hq.${col}`]: sq };
+  if (g.hq?.[other(col)]) patch.turnStart = now();
+  await backend.update(gamePath(g.id), patch);
+}
 
 // Temps restant d'une couleur à l'instant t.
 export function remaining(g, color, t = now()) {
   if (!g.tc.base) return null;
   let r = g.clocks[color];
-  if (g.status === 'active' && !g.pause && turnOf(g) === color && g.turnStart) r -= Math.max(0, t - g.turnStart);
+  if (g.status === 'active' && !g.pause && !needsPick(g) && turnOf(g) === color && g.turnStart) r -= Math.max(0, t - g.turnStart);
   return r;
 }
 
@@ -58,23 +117,45 @@ function endInfo(c) {
   return null;
 }
 
+// Fin de partie en mode Dame cachée : le joueur au trait peut encore avoir des coups de dame cachée.
+function funEnd(c, hq) {
+  const col = c.turn();
+  const has = c.moves().length > 0 || revealMoves(c, hq[col], col).length > 0;
+  if (!has) return c.inCheck() ? { winner: other(col), reason: 'mat' } : { winner: 'draw', reason: 'pat' };
+  if (c.isInsufficientMaterial() && !hq.w && !hq.b) return { winner: 'draw', reason: 'matériel insuffisant' };
+  if (c.isThreefoldRepetition()) return { winner: 'draw', reason: 'répétition' };
+  if (c.isDraw() && !c.isInsufficientMaterial()) return { winner: 'draw', reason: 'règle des 50 coups' };
+  return null;
+}
+
+// Calcule le coup (normal ou dame cachée) sans l'envoyer. Renvoie { token, san, c, end } ou null.
+export function prepareMove(g, from, to, promotion = 'q') {
+  const rep = g.mode ? replayGame(g.moves, g.hq) : { c: chessFromMoves(g.moves), hq: {} };
+  const c = rep.c; const col = c.turn();
+  try { const mv = c.move({ from, to, promotion }); return { token: mv.san, san: mv.san, c, color: col }; } catch {}
+  if (g.mode !== 'hidden-queen' || from !== rep.hq[col]) return null;
+  const rm = revealMoves(c, from, col).find(m => m.to === to); if (!rm) return null;
+  if (rm.king) return { token: `K:${from}${to}|${rm.san}`, san: rm.san, c, color: col, king: true };
+  revealOn(c, from, col); c.move({ from, to });
+  return { token: `R:${from}${to}|${rm.san}`, san: rm.san, c, color: col, reveal: true };
+}
+
 export async function makeMove(g, from, to, promotion = 'q') {
-  const c = chessFromMoves(g.moves);
-  let mv;
-  try { mv = c.move({ from, to, promotion }); } catch { return null; }
+  const pm = prepareMove(g, from, to, promotion); if (!pm) return null;
+  const { c, color } = pm;
   const t = now();
-  const color = mv.color;
-  const patch = { moves: [...g.moves, mv.san], fen: c.fen(), lastMoveAt: t, drawOffer: null, undoReq: null };
+  const moves = [...g.moves, pm.token];
+  const patch = { moves, fen: c.fen(), lastMoveAt: t, drawOffer: null, undoReq: null };
   if (g.tc.base) {
     const left = remaining(g, color, t);
     if (left <= 0) { await finish(g, { winner: color === 'w' ? 'b' : 'w', reason: 'temps écoulé' }); return null; }
     patch[`clocks.${color}`] = left;
   }
   patch.turnStart = t;
-  const end = endInfo(c);
+  const end = pm.king ? { winner: color, reason: 'roi capturé' } : g.mode ? funEnd(c, replayGame(moves, g.hq).hq) : endInfo(c);
   if (end) Object.assign(patch, { status: 'finished', result: end, finishedAt: t, turnStart: null });
   await backend.update(gamePath(g.id), patch);
-  return mv;
+  return pm;
 }
 
 export async function finish(g, result) {
@@ -123,7 +204,7 @@ export async function setReady(g) {
 export async function rematch(g) {
   if (g.rematchId) return g.rematchId;
   const opp = opponentOf(g);
-  const id = await createGame(opp, g.tc.id, { rematchOf: g.id, whiteUid: g.black });
+  const id = await createGame(opp, g.tc.id, { rematchOf: g.id, whiteUid: g.black, mode: g.mode || null });
   await backend.update(gamePath(g.id), { rematchId: id });
   return id;
 }
@@ -135,10 +216,10 @@ export function resultFor(g, uid = state.user.uid) {
   return g.result.winner === colorOf(g, uid) ? 'V' : 'D';
 }
 
-export const finishedGames = () => state.games.filter(g => g.status === 'finished').sort((a, b) => (b.finishedAt || 0) - (a.finishedAt || 0));
+export const finishedGames = (fun = false) => state.games.filter(g => g.status === 'finished' && isFun(g) === fun).sort((a, b) => (b.finishedAt || 0) - (a.finishedAt || 0));
 
-export function duelStats(oppUid) {
-  const gs = finishedGames().filter(g => !oppUid || g.players.includes(oppUid));
+export function duelStats(oppUid, fun = false) {
+  const gs = finishedGames(fun).filter(g => !oppUid || g.players.includes(oppUid));
   const s = { V: 0, N: 0, D: 0, total: gs.length, byColor: { w: { V: 0, N: 0, D: 0 }, b: { V: 0, N: 0, D: 0 } }, byTc: {}, last: [], streak: null, best: 0, games: gs };
   for (const g of gs) {
     const r = resultFor(g); s[r]++;

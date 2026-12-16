@@ -1,6 +1,6 @@
 import { backend } from '../backend/index.js';
 import { state, esc, avatar, nameOf, TIME_CONTROLS, TC_ICON, toast, profileOf } from '../state.js';
-import { createGame, acceptGame, declineGame, colorOf, opponentOf, isMyTurn, duelStats, streakText } from '../chess/game.js';
+import { createGame, acceptGame, declineGame, colorOf, opponentOf, isMyTurn, duelStats, streakText, FUN_MODES, FUN_BY_ID } from '../chess/game.js';
 import { openModal } from '../ui/modal.js';
 import { play } from '../ui/sounds.js';
 
@@ -57,15 +57,16 @@ function gameCard(g) {
       : `<button class="pill blue" data-accept="${g.id}">Rejoindre</button><button class="pill grey" data-decline="${g.id}" style="margin-left:4px">✕</button>`;
   } else if (g.pause) right = `<span class="pill yellow"><span class="pzi"></span> Pause</span>`;
   else right = isMyTurn(g) ? `<span class="pill">À toi !</span>` : `<span class="pill grey">Son tour</span>`;
-  const sub = g.status === 'invited' && g.createdBy !== state.user.uid ? `${TC_ICON[g.tc.kind]} ${g.tc.label} · t'invite` : `${TC_ICON[g.tc.kind]} ${g.tc.label} · ${col}`;
+  const fm = g.mode ? `${FUN_BY_ID[g.mode].icon} ${FUN_BY_ID[g.mode].name} · ` : '';
+  const sub = g.status === 'invited' && g.createdBy !== state.user.uid ? `${fm}${TC_ICON[g.tc.kind]} ${g.tc.label} · t'invite` : `${fm}${TC_ICON[g.tc.kind]} ${g.tc.label} · ${col}`;
   return `<div class="card" ${g.status === 'active' ? `data-open="${g.id}" style="cursor:pointer"` : ''}>${avatar(p || { pseudo: nameOf(opp, g) })}
     <div class="t"><b>${esc(nameOf(opp, g))}</b><small>${sub}</small></div><div style="display:flex">${right}</div></div>`;
 }
 
 function duelCard(uid) {
-  const s = duelStats(uid); const p = profileOf(uid);
+  const s = duelStats(uid); const p = profileOf(uid); const f = duelStats(uid, true);
   return `<div class="card" data-duel="${uid}" style="cursor:pointer">${avatar(p)}
-    <div class="t"><b>${esc(p?.pseudo || '…')}</b><small>Série : ${streakText(s.streak)}</small></div>
+    <div class="t"><b>${esc(p?.pseudo || '…')}</b><small>Série : ${streakText(s.streak)}</small>${f.total ? `<small>🎉 Fun : ${f.V}V ${f.N}N ${f.D}D</small>` : ''}</div>
     <div class="score"><span class="v">${s.V}V</span><span class="n">${s.N}N</span><span class="d">${s.D}D</span></div></div>`;
 }
 
@@ -73,20 +74,26 @@ export function newGameDialog(preselect) {
   const fr = friends();
   if (!fr.length) { addFriendDialog(true); return; }
   let opp = preselect && fr.includes(preselect) ? preselect : fr[0];
-  let tc = 'blitz5';
+  let tc = 'blitz5'; let mode = null; let fun = false;
   const body = () => `<div class="bigico">⚔️</div><h2>Nouvelle partie</h2><p>Les couleurs sont tirées au sort.</p>
     <div style="text-align:left;font-weight:800;font-size:13px;margin:4px 0 6px;color:var(--muted)">CONTRE</div>
     ${fr.map(id => `<button class="opt ${id === opp ? 'on' : ''}" data-act="opp" data-id="${id}">${avatar(profileOf(id), 34)}<span>${esc(profileOf(id)?.pseudo || '…')}</span></button>`).join('')}
     <div style="text-align:left;font-weight:800;font-size:13px;margin:10px 0 6px;color:var(--muted)">CADENCE</div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">${TIME_CONTROLS.map(t => `<button class="opt ${t.id === tc ? 'on' : ''}" style="margin:0;justify-content:center" data-act="tc" data-id="${t.id}">${TC_ICON[t.kind]} ${t.label}</button>`).join('')}</div>
+    <div style="text-align:left;font-weight:800;font-size:13px;margin:10px 0 6px;color:var(--muted)">MODE</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px"><button class="opt ${!fun ? 'on' : ''}" style="margin:0;justify-content:center" data-act="normal">♟️ Normal</button><button class="opt ${fun ? 'on' : ''}" style="margin:0;justify-content:center" data-act="fun">🎉 Fun</button></div>
+    ${fun ? FUN_MODES.map(f => `<button class="opt ${mode === f.id ? 'on' : ''}" data-act="mode" data-id="${f.id}" style="margin-top:6px;align-items:flex-start;text-align:left"><span style="font-size:26px">${f.icon}</span><span><b>${f.name}</b><small style="display:block;font-weight:600;opacity:.75;font-size:12px;line-height:1.3">${f.desc}</small></span></button>`).join('') + '<div style="font-size:12px;color:var(--muted);margin-top:4px">D\'autres modes arrivent bientôt. Score Fun séparé.</div>' : ''}
     <button class="btn" data-act="go" style="margin-top:14px">Lancer l'invitation</button>`;
   const m = openModal(body(), {
     onClick: async (act, b, close) => {
       if (act === 'opp') opp = b.dataset.id;
       if (act === 'tc') tc = b.dataset.id;
+      if (act === 'normal') { fun = false; mode = null; }
+      if (act === 'fun') { fun = true; mode = mode || FUN_MODES[0].id; }
+      if (act === 'mode') mode = b.dataset.id;
       if (act === 'go') {
         b.disabled = true;
-        const id = await createGame(opp, tc);
+        const id = await createGame(opp, tc, { mode: fun ? mode : null });
         close(); toast(`Invitation envoyée à ${profileOf(opp)?.pseudo || 'ton pote'} !`);
         location.hash = `#/game/${id}`; return;
       }

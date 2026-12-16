@@ -31,7 +31,10 @@ export class Board {
   legalFrom(sq) {
     let fen = this.state.fen;
     if (this.isPremoving()) { const f = fen.split(' '); f[1] = this.state.premovable; f[3] = '-'; fen = f.join(' '); }
-    try { return new Chess(fen).moves({ square: sq, verbose: true }); } catch { return []; }
+    let ms; try { ms = new Chess(fen).moves({ square: sq, verbose: true }); } catch { ms = []; }
+    // Coups en plus (ex. dame cachée), seulement à notre tour.
+    if (!this.isPremoving()) for (const m of this.state.extraMoves || []) if (m.from === sq && !ms.some(x => x.to === m.to)) ms.push({ from: m.from, to: m.to, extra: true });
+    return ms;
   }
   canMove(sq) {
     const { movable, premovable, fen } = this.state;
@@ -43,6 +46,7 @@ export class Board {
 
   onDown(e) {
     const sq = this.sqAt(e.clientX, e.clientY); if (!sq) return;
+    if (this.state.pickMode && this.opts.onTap) { e.preventDefault(); this.opts.onTap(sq); return; }
     if (this.selected && this.selected !== sq && this.dests?.some(m => m.to === sq)) { this.tryMove(this.selected, sq); return; }
     if (this.canMove(sq)) {
       e.preventDefault();

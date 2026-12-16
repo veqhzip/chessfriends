@@ -138,7 +138,7 @@ export function analyzeGame(g, onProgress) {
 let bgBusy = false;
 export function maybeAnalyzeInBackground() {
   if (bgBusy || !state.user) return;
-  const todo = state.games.filter(g => g.status === 'finished' && g.moves.length >= 2 && (!g.analysis || g.analysis.v !== ANALYSIS_VERSION) && !running.has(g.id))
+  const todo = state.games.filter(g => g.status === 'finished' && !g.mode && g.moves.length >= 2 && (!g.analysis || g.analysis.v !== ANALYSIS_VERSION) && !running.has(g.id))
     .sort((a, b) => (b.finishedAt || 0) - (a.finishedAt || 0));
   if (!todo.length) return;
   bgBusy = true;

@@ -1,7 +1,7 @@
 import { backend } from '../backend/index.js';
 import { state, esc, avatar, nameOf, profileOf, fmtClock, settings, TC_ICON, frSan, toast } from '../state.js';
 import {
-  gamePath, chessFromMoves, makeMove, colorOf, opponentOf, turnOf, remaining, claimTimeout, resign,
+  gamePath, chessFromMoves, makeMove, prepareMove, replayGame, revealMoves, needsPick, pickHidden, moveText, FUN_BY_ID, colorOf, opponentOf, turnOf, remaining, claimTimeout, resign,
   offerDraw, answerDraw, requestUndo, answerUndo, pauseGame, setReady, rematch, acceptGame, declineGame, resultFor,
 } from '../chess/game.js';
 import { Board } from '../ui/board.js';
@@ -26,8 +26,9 @@ function onGame(doc) {
   if (first) layout();
   // Son et vibration quand l'adversaire joue.
   if (lastLen >= 0 && g.moves.length > lastLen) {
-    moveSound(g.moves[g.moves.length - 1]);
+    moveSound(moveText(g.moves[g.moves.length - 1]));
     if (turnOf(g) === myColor) buzz(40);
+    if (g.mode) funToasts(g.moves.length - 1);
   }
   if (lastStatus && lastStatus !== 'finished' && g.status === 'finished') { const r = resultFor(g); play(r === 'V' ? 'victory' : r === 'D' ? 'defeat' : 'draw'); buzz([60, 60, 60]); }
   lastLen = g.moves.length; lastStatus = g.status;
@@ -50,7 +51,7 @@ function layout() {
       <button id="b-draw"><i>½</i>Nulle</button>
       <button class="red" id="b-resign"><i>⚑</i>Abandon</button>
     </div>`;
-  board = new Board(root.querySelector('#board'), { orientation: myColor, onMove, onPremove: pm => { premove = pm; drawStatic(); } });
+  board = new Board(root.querySelector('#board'), { orientation: myColor, onMove, onPremove: pm => { premove = pm; drawStatic(); }, onTap });
   root.querySelector('#b-pause').onclick = () => { pauseGame(g); };
   root.querySelector('#b-undo').onclick = async () => { await requestUndo(g); toast('Demande envoyée'); };
   root.querySelector('#b-draw').onclick = async () => { if (await confirmBox('Proposer la nulle ?', `${esc(nameOf(opponentOf(g), g))} pourra accepter ou refuser.`, 'Proposer')) { await offerDraw(g); toast('Nulle proposée'); } };
@@ -59,20 +60,28 @@ function layout() {
 
 async function onMove(from, to, promo) {
   if (!canPlay()) return;
-  const c = chessFromMoves(g.moves);
-  let mv; try { mv = c.move({ from, to, promotion: promo }); } catch { return; }
+  const pm = prepareMove(g, from, to, promo); if (!pm) return;
+  const c = pm.c; const mv = { san: pm.san };
   if (settings().confirmMove) {
     // Aperçu du coup avant confirmation.
-    board.set({ fen: c.fen(), lastMove: [from, to], movable: null });
-    const ok = await confirmBox(`Jouer ${frSan(mv.san)} ?`, '', 'Jouer', 'Annuler');
+    board.set({ fen: c.fen(), lastMove: [from, to], movable: null, extraMoves: null });
+    const ok = await confirmBox(`Jouer ${frSan(mv.san)}${pm.reveal || pm.king ? ' 👑' : ''} ?`, pm.reveal ? 'Ta dame cachée sera révélée.' : pm.king ? 'Ta dame cachée capture le roi !' : '', 'Jouer', 'Annuler');
     if (!ok) { drawStatic(); return; }
   }
   moveSound(mv.san);
   // Affichage immédiat, puis envoi.
-  board.set({ fen: c.fen(), lastMove: [from, to], movable: null });
+  board.set({ fen: c.fen(), lastMove: [from, to], movable: null, extraMoves: null });
   lastLen = g.moves.length + 1;
   const res = await makeMove(g, from, to, promo);
   if (!res) drawStatic();
+}
+
+// Choix du pion dame cachée.
+async function onTap(sq) {
+  if (!needsPick(g) || g.hq?.[myColor]) return;
+  const p = chessFromMoves(g.moves).get(sq);
+  if (!p || p.type !== 'p' || p.color !== myColor) { toast('Touche un de tes pions'); return; }
+  if (await confirmBox(`Le pion ${sq} sera ta dame cachée ?`, 'Il joue comme un pion. À tout moment, tu pourras le jouer comme une dame : il sera alors révélé. Ton choix ne pourra plus changer.', 'Valider', 'Changer')) await pickHidden(g, sq);
 }
 
 // Joue le premove dès que c'est notre tour (s'il est encore légal).
@@ -87,13 +96,24 @@ async function tryPremove() {
   if (!(await makeMove(g, pm.from, pm.to, pm.promo || 'q'))) drawStatic();
 }
 
+// Annonces du mode Dame cachée pour le dernier coup.
+function funToasts(ply) {
+  const ev = replayGame(g.moves, g.hq).events.filter(e => e.ply === ply);
+  for (const e of ev) {
+    const mine = e.color === myColor;
+    if (e.type === 'reveal' && !mine) toast(`👑 Dame cachée révélée : c'était le pion ${e.sq} !`);
+    if (e.type === 'captured') toast(mine ? '😱 Ta dame cachée a été prise !' : '😈 C\'était sa dame cachée !');
+  }
+}
+
 function canPlay() {
-  return g && g.status === 'active' && !g.pause && turnOf(g) === myColor && colorOf(g) && !(g.resumeAt && backend.now() < g.resumeAt);
+  return g && g.status === 'active' && !g.pause && !needsPick(g) && turnOf(g) === myColor && colorOf(g) && !(g.resumeAt && backend.now() < g.resumeAt);
 }
 
 function captured(color) {
   // Pièces de la couleur `color` qui ont été prises.
   const start = { p: 8, n: 2, b: 2, r: 2, q: 1 };
+  if (g.mode) { const rv = replayGame(g.moves, g.hq).events.filter(e => e.type === 'reveal' && e.color === color).length; start.p -= rv; start.q += rv; }
   const c = chessFromMoves(g.moves); const count = { p: 0, n: 0, b: 0, r: 0, q: 0 };
   for (const row of c.board()) for (const sq of row) if (sq && sq.color === color && sq.type !== 'k') count[sq.type]++;
   const set = settings().pieces; let html = ''; let val = 0;
@@ -114,19 +134,22 @@ function drawStatic() {
   if (!g || !board) return;
   const opp = opponentOf(g);
   root.querySelector('#title').textContent = `vs ${nameOf(opp, g)}`;
-  root.querySelector('#sub').textContent = `${TC_ICON[g.tc.kind]} ${g.tc.label}`;
+  root.querySelector('#sub').textContent = `${g.mode ? FUN_BY_ID[g.mode].icon + ' ' + FUN_BY_ID[g.mode].name + ' · ' : ''}${TC_ICON[g.tc.kind]} ${g.tc.label}`;
   root.querySelector('#opp').innerHTML = playerRow(opp, myColor === 'w' ? 'b' : 'w', false);
   root.querySelector('#me').innerHTML = playerRow(state.user.uid, myColor, true);
-  const c = chessFromMoves(g.moves);
-  const hist = c.history({ verbose: true }); const last = hist[hist.length - 1];
+  const rep = replayGame(g.moves, g.hq); const c = rep.c;
   root.querySelector('#bw').classList.toggle('blur', !!g.pause);
-  const canPre = settings().premove && g.status === 'active' && !g.pause && colorOf(g) && turnOf(g) !== myColor;
+  const picking = needsPick(g) && colorOf(g) && !g.hq?.[myColor];
+  const canPre = settings().premove && g.status === 'active' && !g.pause && !needsPick(g) && colorOf(g) && turnOf(g) !== myColor;
   if (!canPre && !canPlay()) premove = null;
-  board.set({ fen: c.fen(), lastMove: last ? [last.from, last.to] : null, movable: canPlay() ? myColor : null, premovable: canPre ? myColor : null, premove: canPre ? premove : null });
+  const myHq = g.mode === 'hidden-queen' ? (needsPick(g) ? g.hq?.[myColor] : rep.hq[myColor]) : null;
+  const badges = {}; if (myHq) badges[myHq] = { text: '👑', color: '#f5b301' };
+  const extra = canPlay() && myHq ? revealMoves(c, myHq, myColor) : null;
+  board.set({ fen: c.fen(), lastMove: rep.last, movable: canPlay() ? myColor : null, premovable: canPre ? myColor : null, premove: canPre ? premove : null, badges, extraMoves: extra, pickMode: picking });
 
   // Liste des coups.
   let ml = '';
-  g.moves.forEach((m, i) => { if (i % 2 === 0) ml += `${i / 2 + 1}. `; ml += (i === g.moves.length - 1 ? `<b>${frSan(m)}</b>` : frSan(m)) + ' '; if (i % 2 === 1) ml += '&nbsp;'; });
+  g.moves.forEach((m, i) => { if (i % 2 === 0) ml += `${i / 2 + 1}. `; const t = frSan(moveText(m)) + (m.includes(':') ? '👑' : ''); ml += (i === g.moves.length - 1 ? `<b>${t}</b>` : t) + ' '; if (i % 2 === 1) ml += '&nbsp;'; });
   const mEl = root.querySelector('#moves'); mEl.innerHTML = ml || '<span style="opacity:.6">Les blancs commencent</span>'; mEl.scrollLeft = mEl.scrollWidth;
   mEl.classList.toggle('blur', !!g.pause);
   if (g.pause) mEl.style.filter = 'blur(6px)'; else mEl.style.filter = '';
@@ -137,7 +160,10 @@ function drawStatic() {
     b = g.createdBy === me ? `<div class="banner"><div class="t">⏳ En attente que ${esc(nameOf(opp, g))} rejoigne la partie…</div><button class="no" id="cancel">Annuler</button></div>`
       : `<div class="banner"><div class="t">${esc(nameOf(opp, g))} t'invite à jouer</div><button id="acc">Rejoindre</button><button class="no" id="dec">Refuser</button></div>`;
   } else if (g.status === 'declined') b = `<div class="banner"><div class="t">Invitation annulée ou refusée.</div></div>`;
-  else if (g.status === 'active') {
+  else if (needsPick(g)) {
+    b = g.hq?.[myColor] ? `<div class="turn wait">👑 En attente que ${esc(nameOf(opp, g))} choisisse sa dame cachée…</div>`
+      : `<div class="banner"><div class="t">👑 Touche le pion qui sera ta <b>dame cachée</b>. ${esc(nameOf(opp, g))} ne saura pas lequel.</div></div>`;
+  } else if (g.status === 'active') {
     if (!g.pause) b += canPlay() || (turnOf(g) === myColor) ? `<div class="turn">À toi de jouer !</div>` : `<div class="turn wait">Au tour de ${esc(nameOf(opp, g))}…</div>`;
     if (g.drawOffer && g.drawOffer !== me) b += `<div class="banner"><div class="t">½ ${esc(nameOf(opp, g))} propose la nulle</div><button data-ans="draw-y">Accepter</button><button class="no" data-ans="draw-n">Refuser</button></div>`;
     if (g.drawOffer === me) b += `<div class="banner"><div class="t">½ Nulle proposée, en attente…</div></div>`;
@@ -189,7 +215,7 @@ function onTick() {
     const el = root.querySelector(`[data-clock="${color}"]`); if (!el) continue;
     const ms = remaining(g, color, t);
     el.textContent = g.tc.base ? fmtClock(ms) : '∞';
-    const running = g.status === 'active' && !g.pause && turnOf(g) === color;
+    const running = g.status === 'active' && !g.pause && !needsPick(g) && turnOf(g) === color;
     el.className = 'clock' + (g.pause ? ' off' : running ? (g.tc.base && ms < 20000 ? ' low' : ' on') : '');
     if (running && g.tc.base && ms <= 0 && !(g.resumeAt && t < g.resumeAt)) { claimTimeout(g, color); g = { ...g, status: 'finished' }; }
   }
@@ -204,13 +230,15 @@ function onTick() {
 function showEnd() {
   const r = resultFor(g); const opp = opponentOf(g);
   const title = r === 'V' ? 'Victoire !' : r === 'D' ? 'Défaite' : 'Partie nulle';
-  const reason = { mat: 'par échec et mat', abandon: 'par abandon', 'temps écoulé': 'au temps', pat: 'par pat', 'matériel insuffisant': 'matériel insuffisant', 'répétition': 'par répétition', 'règle des 50 coups': 'règle des 50 coups', 'nulle acceptée': 'nulle acceptée' }[g.result.reason] || g.result.reason;
+  const reason = { 'roi capturé': 'roi capturé par la dame cachée 👑', mat: 'par échec et mat', abandon: 'par abandon', 'temps écoulé': 'au temps', pat: 'par pat', 'matériel insuffisant': 'matériel insuffisant', 'répétition': 'par répétition', 'règle des 50 coups': 'règle des 50 coups', 'nulle acceptée': 'nulle acceptée' }[g.result.reason] || g.result.reason;
   const winnerUid = r === 'V' ? state.user.uid : r === 'D' ? opp : null;
   const emoji = winnerUid ? (g.emojis?.[winnerUid] || (winnerUid === state.user.uid ? state.profile.emoji : profileOf(winnerUid)?.emoji) || '😎') : '🤝';
   const oppRematch = g.rematchId && state.games.find(x => x.id === g.rematchId && x.createdBy !== state.user.uid);
-  openModal(`<div style="font-size:64px;line-height:1.1">${emoji}</div><h2>${title}</h2><p>${reason}${r === 'D' ? ` · ${esc(nameOf(opp, g))} te nargue` : ''}</p>
+  const oppCol = myColor === 'w' ? 'b' : 'w';
+  const hqInfo = g.mode === 'hidden-queen' && g.hq?.[oppCol] ? `<p style="margin-top:-4px">👑 Sa dame cachée était le pion ${g.hq[oppCol]} · la tienne : ${g.hq[myColor] || '—'}</p>` : '';
+  openModal(`<div style="font-size:64px;line-height:1.1">${emoji}</div><h2>${title}</h2><p>${reason}${r === 'D' ? ` · ${esc(nameOf(opp, g))} te nargue` : ''}</p>${hqInfo}
     <button class="btn" data-act="rematch">${oppRematch ? '🔁 Rejoindre la revanche' : '🔁 Revanche'}</button>
-    <button class="btn green" data-act="analyse">🔍 Analyser la partie</button>
+    ${g.mode ? '' : '<button class="btn green" data-act="analyse">🔍 Analyser la partie</button>'}
     <button class="btn ghost" data-act="home">Retour au menu</button>`, {
     onClick: async (a, b, close) => {
       close();
