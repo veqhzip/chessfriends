@@ -12,6 +12,7 @@ import * as openings from './screens/openings.js';
 import * as bot from './screens/bot.js';
 import * as puzzles from './screens/puzzles.js';
 import { rateGames } from './chess/elo.js';
+import { applyCustomLines } from './chess/openings.js';
 import * as trainer from './screens/trainer.js';
 import * as stats from './screens/stats.js';
 import * as settingsScreen from './screens/settings.js';
@@ -27,6 +28,7 @@ const ROUTES = [
   [/^\/analysis\/([^/]+)(?:\/(\d+))?$/, analysis, 'games'],
   [/^\/openings$/, openings, 'openings'],
   [/^\/opening\/([^/]+)$/, openings, 'openings', 'detail'],
+  [/^\/opening\/([^/]+)\/new$/, openings, null, 'new'],
   [/^\/review$/, trainer, 'openings', 'review'],
   [/^\/train\/([^/]+)(?:\/([^/]+))?$/, trainer, 'openings'],
   [/^\/stats$/, stats, 'stats'],
@@ -99,13 +101,13 @@ async function start() {
     unsubs.forEach(u => u()); unsubs = []; friendSubs.forEach(u => u()); friendSubs.clear();
     state.user = user; state.profile = null; state.games = []; state.profiles = {};
     if (!user) { loginScreen(); return; }
-    try { state.profile = await ensureProfile(user); }
+    try { state.profile = await ensureProfile(user); applyCustomLines(state.profile.customLines || {}); }
     catch (e) { console.error(e); loginScreen('Erreur de chargement du profil : ' + e.message); return; }
     applyTheme();
     let first = true;
     unsubs.push(backend.watch(`users/${user.uid}`, p => {
       if (!p) return;
-      state.profile = p; applyTheme(); watchFriends(); rateGames();
+      state.profile = p; applyCustomLines(p.customLines || {}); applyTheme(); watchFriends(); rateGames();
       if (first) { first = false; route(); } else emit();
     }));
     unsubs.push(backend.watchQuery('games', 'players', 'array-contains', user.uid, list => {

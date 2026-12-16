@@ -1,3 +1,4 @@
+import { frSan } from '../state.js';
 // Ouvertures à réviser. Chaque variante est une suite complète de coups (notation anglaise SAN,
 // utilisée par le moteur) depuis la position de départ. L'appli fait jouer le bot pour la couleur
 // adverse et demande au joueur de trouver ses coups.
@@ -132,4 +133,38 @@ export function stagesOf(v, color) {
   // Une dernière étape trop courte (1 coup) est fusionnée avec la précédente.
   if (out.length > 1 && out[out.length - 1].to - out[out.length - 1].from < 2) { const last = out.pop(); out[out.length - 1].to = last.to; }
   return out;
+}
+
+// ---------- Lignes perso ----------
+// Ajoute à chaque ouverture les lignes que le joueur a créées (profil : customLines[ouverture] = [{ id, name, line }]).
+export function applyCustomLines(custom = {}) {
+  for (const o of OPENINGS) {
+    for (const v of o.variants.filter(v => v.custom)) delete VARIANT_BY_ID[v.id];
+    o.variants = o.variants.filter(v => !v.custom);
+    for (const c of custom[o.id] || []) {
+      const v = { id: c.id, name: c.name, line: c.line, custom: true };
+      o.variants.push(v); VARIANT_BY_ID[v.id] = { ...v, opening: o };
+    }
+  }
+}
+
+// Vérifie qu'une ligne perso peut être ajoutée. Renvoie un message d'erreur, ou null si tout va bien.
+export function checkCustomLine(o, line, ignoreId = null) {
+  const ms = lineMoves(line); const base = lineMoves(o.base);
+  if (base.some((m, i) => ms[i] !== m)) return 'La ligne doit commencer par les coups de base de l\'ouverture.';
+  if (ms.length < base.length + 2) return 'Joue au moins un coup de plus pour chaque camp.';
+  if (((ms.length - 1) % 2 === 0 ? 'w' : 'b') !== o.color) return 'Termine la ligne par un de tes coups.';
+  for (const v of o.variants) {
+    if (v.id === ignoreId) continue;
+    const l = lineMoves(v.line);
+    if (l.length >= ms.length && ms.every((m, i) => l[i] === m)) return `Cette ligne existe déjà dans « ${v.name} ».`;
+    for (let i = 0; i < Math.min(l.length, ms.length); i++) {
+      if (l[i] !== ms[i]) {
+        const userMove = (i % 2 === 0 ? 'w' : 'b') === o.color;
+        if (userMove) return `Au coup ${Math.floor(i / 2) + 1}, ta ligne joue ${frSan(ms[i])} mais « ${v.name} » joue ${frSan(l[i])} dans la même position. Il ne peut y avoir qu\'une seule réponse par position.`;
+        break;
+      }
+    }
+  }
+  return null;
 }

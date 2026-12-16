@@ -299,3 +299,7 @@ input{font:inherit;-webkit-user-select:text;user-select:text}
 .rank .m{width:26px;text-align:center;font-weight:900}
 .rank .nm{flex:1;font-weight:800}
 .rank b{font-size:17px}
+
+.inp{width:100%;padding:12px;border-radius:12px;border:2px solid #e2e8f0;font-size:16px;font-weight:700;margin-top:6px;color:var(--ink)}
+.err{color:var(--red);font-size:13px;font-weight:700;margin-top:6px;min-height:0}
+.vrow .del{font-size:16px;padding:4px 6px;border-radius:8px;background:#fee2e2}
