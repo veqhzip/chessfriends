@@ -1,6 +1,6 @@
 // Jouer contre l'ordinateur (Stockfish) : choix du niveau et de la couleur, partie sauvegardée sur le téléphone.
 import { backend } from '../backend/index.js';
-import { state, esc, avatar, frSan, toast } from '../state.js';
+import { state, esc, avatar, frSan, toast, settings } from '../state.js';
 import { Chess } from '../lib/chess.js';
 import { BOT_LEVELS, botMove, evaluate } from '../chess/engine.js';
 import { Board } from '../ui/board.js';
@@ -63,9 +63,9 @@ function playScreen() {
   const L = BOT_LEVELS[game.level - 1];
   root.innerHTML = `
   <div class="back"><button onclick="location.hash='#/bot'">‹</button><div><h2>vs 🤖 ${L.name}</h2><small>Niveau ${game.level} · Elo ${L.elo}${game.fromPosition ? ' · depuis une position' : ''}</small></div></div>
-  <div class="pl"><div class="pic" style="width:40px;height:40px;background:#334155;font-size:20px">🤖</div><div class="t"><b>Stockfish</b><small id="bot-st">${game.color === 'w' ? 'Noirs' : 'Blancs'}</small></div></div>
+  <div class="pl"><div class="pic" style="width:40px;height:40px;background:#334155;font-size:20px">🤖</div><div class="t"><b>Stockfish</b><small id="bot-st"></small></div></div>
   <div class="board-wrap" id="bw"><div id="board"></div></div>
-  <div class="pl">${avatar(state.profile, 40)}<div class="t"><b>${esc(state.profile.pseudo)}</b><small>${game.color === 'w' ? 'Blancs' : 'Noirs'}</small></div></div>
+  <div class="pl">${avatar(state.profile, 40)}<div class="t"><b>${esc(state.profile.pseudo)}</b><small id="me-st"></small></div></div>
   <div id="banner"></div>
   <div class="mvbar"><button id="mv-prev">‹</button><div class="moves" id="moves"></div><button id="mv-next">›</button></div>
   <div class="acts" id="acts">
@@ -94,6 +94,12 @@ function draw() {
   const canMove = !reviewing && game.status === 'active' && !thinking && myTurn(c);
   board.set({ fen: c.fen(), lastMove: last ? [last.from, last.to] : null, movable: canMove ? game.color : null, arrow: reviewing ? null : hintArrow, highlights: {} });
   root.querySelector('#bw').classList.toggle('review', reviewing);
+  // Pièces prises et avantage matériel (+3 = un cavalier de plus…).
+  const botCol = game.color === 'w' ? 'b' : 'w';
+  const mine = material(c, game.color), theirs = material(c, botCol);
+  const row = (col, m, o) => `${col === 'w' ? 'Blancs' : 'Noirs'} ${m.html}${m.val - o.val > 0 ? ` <b style="display:inline;font-size:12px">+${m.val - o.val}</b>` : ''}`;
+  root.querySelector('#me-st').innerHTML = row(game.color, mine, theirs);
+  root.querySelector('#bot-st').innerHTML = row(botCol, theirs, mine);
   const start = new Chess(game.fen0); const off = start.turn() === 'b' ? 1 : 0; const base = +game.fen0.split(' ')[5] || 1;
   let ml = '';
   game.moves.forEach((m, i) => { const j = i + off; if (j % 2 === 0) ml += `<span class="n">${base + j / 2}.</span>`; else if (i === 0) ml += `<span class="n">${base}…</span>`; ml += `<span class="mvw ${j % 2 === 0 ? 'w' : 'b'}${i === (reviewing ? viewPly : n) - 1 ? ' cur' : ''}" data-v="${i + 1}">${frSan(m)}</span>`; });
@@ -107,6 +113,16 @@ function draw() {
   root.querySelector('#b-hint').disabled = !active || thinking || !myTurn(chessAt(n));
   root.querySelector('#b-undo').disabled = !active || thinking || !game.moves.some((_, i) => true) || game.moves.length < (myTurn(chessAt(n)) ? 2 : 1);
   root.querySelector('#b-resign').disabled = !active;
+}
+
+// Ce que le camp `col` a pris : on compare avec les pièces adverses de la position de départ.
+function material(c, col) {
+  const opp = col === 'w' ? 'b' : 'w'; const V = { p: 1, n: 3, b: 3, r: 5, q: 9 };
+  const count = (pos) => { const n = { p: 0, n: 0, b: 0, r: 0, q: 0 }; for (const row of pos.board()) for (const s of row) if (s && s.color === opp && s.type !== 'k') n[s.type]++; return n; };
+  const st = count(new Chess(game.fen0)), now = count(c); const set = settings().pieces;
+  let html = '', val = 0;
+  for (const t of ['q', 'r', 'b', 'n', 'p']) { const k = Math.max(0, st[t] - now[t]); val += k * V[t]; for (let i = 0; i < k; i++) html += `<img src="pieces/${set}/${opp}${t.toUpperCase()}.svg" style="width:16px;height:16px;margin-right:-5px;vertical-align:-3px">`; }
+  return { html, val };
 }
 
 function browse(d) {
@@ -128,7 +144,7 @@ function onMove(from, to, promo) {
 async function botTurn() {
   thinking = true; draw();
   const c = chessAt(game.moves.length); const t0 = Date.now();
-  const uci = await botMove(c.fen(), game.level);
+  const uci = await botMove(c.fen(), game.level, c.moves({ verbose: true }).map(m => m.from + m.to + (m.promotion || '')));
   await new Promise(r => setTimeout(r, Math.max(0, 450 - (Date.now() - t0))));
   if (!alive || !uci) { thinking = false; return; }
   const mv = c.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] || 'q' });

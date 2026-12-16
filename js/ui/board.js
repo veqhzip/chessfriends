@@ -141,8 +141,8 @@ export class Board {
         const dx = (FILES.indexOf(from[0]) - FILES.indexOf(to[0])) * size * sgn, dy = (+to[1] - +from[1]) * size * sgn;
         img.style.transition = 'none'; img.style.transform = `translate(${dx}px,${dy}px)`; img.style.zIndex = 10;
         void img.offsetWidth;
-        img.style.transition = 'transform .2s ease-out'; img.style.transform = '';
-        setTimeout(() => { img.style.zIndex = ''; img.style.transition = ''; }, 230);
+        img.style.transition = 'transform .35s ease-in-out'; img.style.transform = '';
+        setTimeout(() => { img.style.zIndex = ''; img.style.transition = ''; }, 380);
       }
     }
     this.noAnim = false;
