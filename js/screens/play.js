@@ -8,13 +8,16 @@ import { Board } from '../ui/board.js';
 import { play, buzz, moveSound } from '../ui/sounds.js';
 import { openModal, confirmBox } from '../ui/modal.js';
 import { reviewHtml } from '../ui/review.js';
+import { shareGame } from '../ui/share.js';
 import { analyzeGame, ANALYSIS_VERSION } from '../chess/analysis.js';
 
+const REACTS = ['😂', '😱', '🔥', '👏', '🤔', 'GG'];
+let lastReact = 0, reactWait = 0;
 let viewPly = null, endEl = null, endProg = 0;
 let root, g, board, unsub, tick, gameId, lastLen = -1, lastStatus = null, endShown = false, cd = null, myColor, premove = null;
 
 export function render(r, [id]) {
-  root = r; gameId = id; g = null; viewPly = null; endEl = null; endProg = 0; lastLen = -1; lastStatus = null; endShown = false; premove = null;
+  root = r; gameId = id; g = null; viewPly = null; lastReact = 0; endEl = null; endProg = 0; lastLen = -1; lastStatus = null; endShown = false; premove = null;
   root.innerHTML = `<div style="padding:40px;text-align:center"><span class="spin"></span></div>`;
   unsub = backend.watch(gamePath(id), doc => { if (!doc) { root.innerHTML = '<div class="empty" style="margin-top:40px">Partie introuvable.</div>'; return; } onGame(doc); });
   tick = setInterval(onTick, 100);
@@ -36,6 +39,11 @@ function onGame(doc) {
     if (g.mode) funToasts(g.moves.length - 1);
   }
   if (lastStatus && lastStatus !== 'finished' && g.status === 'finished') { const r = resultFor(g); play(r === 'V' ? 'victory' : r === 'D' ? 'defeat' : 'draw'); buzz([60, 60, 60]); }
+  // Réactions : bulle à côté du joueur qui a réagi.
+  if (g.react && g.react.at > lastReact) {
+    const fresh = lastReact > 0 || backend.now() - g.react.at < 5000; lastReact = g.react.at;
+    if (fresh) showReact(g.react);
+  }
   lastLen = g.moves.length; lastStatus = g.status;
   if (g.status !== 'active') premove = null;
   drawStatic();
@@ -55,8 +63,13 @@ function layout() {
       <button id="b-undo"><i>↶</i>Annuler</button>
       <button id="b-draw"><i>½</i>Nulle</button>
       <button class="red" id="b-resign"><i>⚑</i>Abandon</button>
-    </div>`;
+    </div>
+    <div class="reacts" id="reacts">${REACTS.map(e => `<button data-r="${e}">${e}</button>`).join('')}</div>`;
   board = new Board(root.querySelector('#board'), { orientation: myColor, onMove, onPremove: pm => { premove = pm; drawStatic(); }, onTap });
+  root.querySelectorAll('[data-r]').forEach(b => b.onclick = () => {
+    if (Date.now() < reactWait || !g) return; reactWait = Date.now() + 1500;
+    backend.update(gamePath(g.id), { react: { by: state.user.uid, e: b.dataset.r, at: backend.now() } });
+  });
   root.querySelector('#mv-prev').onclick = () => browse(-1);
   root.querySelector('#mv-next').onclick = () => browse(1);
   root.querySelector('#b-pause').onclick = () => { pauseGame(g); };
@@ -81,6 +94,16 @@ async function onMove(from, to, promo) {
   lastLen = g.moves.length + 1;
   const res = await sendMove(() => makeMove(g, from, to, promo));
   if (!res) drawStatic();
+}
+
+function showReact(r) {
+  const row = root.querySelector(r.by === state.user.uid ? '#me' : '#opp'); if (!row) return;
+  // Bulle posée au-dessus de l'écran (la ligne du joueur est redessinée à chaque mise à jour).
+  const rc = row.getBoundingClientRect();
+  const b = document.createElement('div'); b.className = 'rbubble' + (r.e.length > 2 ? ' txt' : ''); b.textContent = r.e;
+  b.style.left = (rc.left + 60) + 'px'; b.style.top = (rc.top - 26) + 'px';
+  document.body.appendChild(b); if (r.by !== state.user.uid) buzz(20);
+  setTimeout(() => b.remove(), 2600);
 }
 
 // Revoir les coups précédents pendant la partie (null = position en direct).
@@ -224,10 +247,12 @@ function drawStatic() {
   const active = g.status === 'active';
   const myMoves = g.moves.filter((_, i) => (i % 2 === 0 ? 'w' : 'b') === myColor).length;
   root.querySelector('#b-pause').disabled = !active || !!g.pause;
+  root.querySelector('#b-pause').style.display = g.tc?.perMove ? 'none' : ''; // pas de pause en partie longue
   root.querySelector('#b-undo').disabled = !active || !!g.pause || !myMoves || !!g.undoReq;
   root.querySelector('#b-draw').disabled = !active || !!g.pause || !!g.drawOffer || g.moves.length < 2;
   root.querySelector('#b-resign').disabled = !active || !!g.pause;
   root.querySelector('#acts').style.display = g.status === 'active' ? '' : 'none';
+  root.querySelector('#reacts').style.display = g.status === 'active' || g.status === 'finished' ? '' : 'none';
 
   drawPause();
   if (g.status === 'finished' && !endShown) { endShown = true; showEnd(); }
@@ -306,8 +331,10 @@ function showEnd() {
   const m = openModal(`<div style="font-size:64px;line-height:1.1">${emoji}</div><h2>${title}</h2><p>${reason}${r === 'D' ? ` · ${esc(nameOf(opp, g))} te nargue` : ''}</p>${hqInfo}
     <button class="btn" data-act="rematch">${oppRematch ? '🔁 Rejoindre la revanche' : '🔁 Revanche'}</button>
     ${g.mode || g.moves.length < 2 ? '' : '<div id="rvbox"></div><button class="btn green" data-act="analyse">🔍 Voir l\'analyse coup par coup</button>'}
+    <button class="btn ghost" data-act="share">📤 Partager la partie</button>
     <button class="btn ghost" data-act="home">Retour au menu</button>`, {
     onClick: async (a, b, close) => {
+      if (a === 'share') { shareGame(g); return; }
       close();
       if (a === 'rematch') {
         const fresh = await backend.get(gamePath(g.id));

@@ -114,7 +114,7 @@ window.addEventListener('hashchange', route);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'hidden' || !state.user || !settings().autoPause) return;
   if (backend.mode === 'local') return; // en mode test à 2 onglets, changer d'onglet ne doit pas mettre en pause
-  for (const g of state.games) if (g.status === 'active' && !g.pause && colorOf(g)) pauseGame(g);
+  for (const g of state.games) if (g.status === 'active' && !g.pause && colorOf(g) && !g.tc?.perMove) pauseGame(g);
 });
 
 // Mises à jour : on vérifie au lancement et à chaque retour dans l'appli, et on recharge dès qu'une nouvelle version est prête.

@@ -272,3 +272,13 @@ input{font:inherit;-webkit-user-select:text;user-select:text}
 @media (min-width:600px){.board,.board.sm{border-radius:12px}}
 .board-wrap:has(.evalbar){padding:0 6px}
 .board-wrap:has(.evalbar) .board{width:min(calc(100vw - 30px),570px);border-radius:6px}
+
+/* Réactions */
+.reacts{display:flex;justify-content:center;gap:6px;margin:6px 16px 10px}
+.reacts button{flex:1;max-width:56px;height:40px;border-radius:12px;background:var(--card);font-size:20px;font-weight:900;color:var(--ink)}
+.reacts button:active{transform:scale(.92)}
+.pl{position:relative}
+.rbubble{position:fixed;background:#fff;border-radius:18px;padding:4px 10px;font-size:30px;box-shadow:0 6px 16px rgba(0,0,0,.3);z-index:40;animation:rpop 2.6s ease forwards;pointer-events:none}
+.rbubble.txt{font-size:18px;font-weight:900;color:#111;padding:8px 14px}
+@keyframes rpop{0%{transform:scale(.3) translateY(10px);opacity:0}12%{transform:scale(1.15);opacity:1}20%{transform:scale(1)}80%{opacity:1}100%{transform:translateY(-14px);opacity:0}}
+.hdr-btn{margin-left:auto;width:40px;height:40px;border-radius:12px;background:var(--card);font-size:20px;flex:none}

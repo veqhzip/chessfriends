@@ -16,6 +16,7 @@ const TOGGLES = [
     ['showMoves', 'Coups possibles', 'Points quand tu touches une pièce'],
     ['lastMove', 'Dernier coup surligné', ''],
     ['premove', 'Premove', "Prépare ton coup pendant que l'adversaire réfléchit"],
+    ['animate', 'Animation des pièces', 'Les pièces glissent jusqu\'à leur case'],
     ['confirmMove', 'Confirmer avant de jouer', ''],
     ['autoQueen', 'Promotion auto en Dame', 'Sans menu de choix'],
     ['coords', 'Coordonnées a-h / 1-8', ''],

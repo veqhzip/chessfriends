@@ -75,7 +75,7 @@ function drawDuel(uid) {
   <div class="box"><h4>Par couleur et par cadence</h4><table class="tb">
     <tr class="hd"><td></td><td style="color:var(--green)">V</td><td>N</td><td style="color:var(--red)">D</td></tr>
     ${row('♙ Avec les Blancs', d.byColor.w)}${row('♟ Avec les Noirs', d.byColor.b)}
-    ${['blitz', 'rapid', 'free'].filter(k => d.byTc[k]).map(k => row(`${TC_ICON[k]} ${TC_NAME[k]}`, d.byTc[k])).join('')}
+    ${['blitz', 'rapid', 'free', 'corr'].filter(k => d.byTc[k]).map(k => row(`${TC_ICON[k]} ${TC_NAME[k]}`, d.byTc[k])).join('')}
   </table></div>
   ${(() => { const f = duelStats(uid, true); return f.total ? `<div class="box"><h4>🎉 Modes Fun</h4>${stk(f.V, f.N, f.D)}<div class="leg"><span><b>${f.V}V ${f.N}N ${f.D}D</b> en ${f.total} partie${f.total > 1 ? 's' : ''}</span><span>Série : <b>${streakText(f.streak)}</b></span></div></div>` : ''; })()}
   <button class="btn" onclick="location.hash='#/new/${uid}'">⚔️ Défier ${esc(name)}</button>`;

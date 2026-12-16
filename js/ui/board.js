@@ -17,7 +17,7 @@ export class Board {
   destroy() { window.removeEventListener('pointermove', this._mv); window.removeEventListener('pointerup', this._up); }
 
   // state: { fen, lastMove:[from,to], movable:'w'|'b'|null, highlights:{sq:cls}, badges:{sq:{text,color}}, hint:sq }
-  set(state) { this.state = { ...this.state, ...state }; this.selected = null; this.render(); }
+  set(state) { if (this.dropped) { this.noAnim = true; this.dropped = false; } this.state = { ...this.state, ...state }; this.selected = null; this.render(); }
 
   sqAt(clientX, clientY) {
     const r = this.el.getBoundingClientRect();
@@ -71,7 +71,7 @@ export class Board {
     if (!d.moved) return;
     d.img.style.transform = ''; d.img.style.zIndex = '';
     const to = this.sqAt(e.clientX, e.clientY);
-    if (to && to !== d.sq && this.dests?.some(m => m.to === to)) this.tryMove(d.sq, to);
+    if (to && to !== d.sq && this.dests?.some(m => m.to === to)) { this.dropped = true; this.tryMove(d.sq, to); }
   }
 
   select(sq) { this.selected = sq; this.dests = this.legalFrom(sq); this.render(); }
@@ -128,6 +128,22 @@ export class Board {
     }
     if (st.arrow) html += arrowSvg(st.arrow, this.orientation);
     this.el.innerHTML = html;
+    // Animation : la pièce glisse de sa case de départ à sa case d'arrivée (pas après un glisser-déposer).
+    const prev = this.prevFen; this.prevFen = st.fen;
+    if (prev && st.fen && prev !== st.fen && st.lastMove && !this.noAnim && s.animate !== false) {
+      const [from, to] = st.lastMove;
+      let ok = false; try { const pc = new Chess(prev); const a = pc.get(from); ok = !!a && a.color === pc.turn(); } catch {}
+      const img = ok && this.el.querySelector(`[data-sq="${to}"] img`);
+      if (img) {
+        const size = this.el.clientWidth / 8; const sgn = this.orientation === 'w' ? 1 : -1;
+        const dx = (FILES.indexOf(from[0]) - FILES.indexOf(to[0])) * size * sgn, dy = (+to[1] - +from[1]) * size * sgn;
+        img.style.transition = 'none'; img.style.transform = `translate(${dx}px,${dy}px)`; img.style.zIndex = 10;
+        void img.offsetWidth;
+        img.style.transition = 'transform .2s ease-out'; img.style.transform = '';
+        setTimeout(() => { img.style.zIndex = ''; img.style.transition = ''; }, 230);
+      }
+    }
+    this.noAnim = false;
   }
 }
 

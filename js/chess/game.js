@@ -19,8 +19,8 @@ function revealOn(c, sq, col) { c.remove(sq); c.put({ type: 'q', color: col }, s
 function kingSq(c, col) { for (const row of c.board()) for (const p of row) if (p && p.type === 'k' && p.color === col) return p.square; return null; }
 
 // Rejoue la partie et suit les pions dame cachée (hq = case actuelle, null si révélée, promue ou prise).
-export function replayGame(moves, hqStart = null) {
-  const c = new Chess(); const hq = { w: hqStart?.w || null, b: hqStart?.b || null }; const events = []; let last = null;
+export function replayGame(moves, hqStart = null, startFen = null) {
+  const c = startFen ? new Chess(startFen) : new Chess(); const hq = { w: hqStart?.w || null, b: hqStart?.b || null }; const events = []; let last = null;
   (moves || []).forEach((m, i) => {
     const col = c.turn();
     if (m.startsWith('K:')) { last = [m.slice(2, 4), m.slice(4, 6)]; events.push({ ply: i, type: 'king', color: col, sq: m.slice(2, 4) }); return; }
@@ -53,9 +53,9 @@ export function revealMoves(c, sq, col) {
   return out;
 }
 
-export function chessFromMoves(moves) {
-  if ((moves || []).some(m => m.includes(':'))) return replayGame(moves).c;
-  const c = new Chess();
+export function chessFromMoves(moves, startFen = null) {
+  if ((moves || []).some(m => m.includes(':'))) return replayGame(moves, null, startFen).c;
+  const c = startFen ? new Chess(startFen) : new Chess();
   for (const m of moves || []) c.move(m);
   return c;
 }
@@ -69,7 +69,7 @@ export async function createGame(oppUid, tcId, { rematchOf = null, whiteUid = nu
     players: [me, oppUid], white, black, createdBy: me,
     names: { [me]: state.profile.pseudo, [oppUid]: nameOf(oppUid) },
     emojis: { [me]: state.profile.emoji || '😎' },
-    status: 'invited', tc: { id: tc.id, label: tc.label + (tc.base && inc ? ` + ${inc / 1000} s` : ''), kind: tc.kind, base: tc.base, inc: tc.base ? inc : 0 },
+    status: 'invited', tc: { id: tc.id, label: tc.label + (tc.base && inc && !tc.perMove ? ` + ${inc / 1000} s` : ''), kind: tc.kind, base: tc.base, inc: tc.base && !tc.perMove ? inc : 0, perMove: !!tc.perMove },
     moves: [], fen: new Chess().fen(), clocks: { w: tc.base, b: tc.base }, turnStart: null,
     pause: null, resumeAt: null, drawOffer: null, undoReq: null, result: null,
     createdAt: now(), startedAt: null, finishedAt: null, lastMoveAt: null, analysis: null, rematchOf, rematchId: null,
@@ -149,7 +149,7 @@ export async function makeMove(g, from, to, promotion = 'q') {
   if (g.tc.base) {
     const left = remaining(g, color, t);
     if (left <= 0) { await finish(g, { winner: color === 'w' ? 'b' : 'w', reason: 'temps écoulé' }); return null; }
-    patch[`clocks.${color}`] = left + (g.tc.inc || 0); // ajout de temps par coup
+    patch[`clocks.${color}`] = g.tc.perMove ? g.tc.base : left + (g.tc.inc || 0); // partie longue : le temps repart à chaque coup ; sinon ajout par coup
   }
   patch.turnStart = t;
   const end = pm.king ? { winner: color, reason: 'roi capturé' } : g.mode ? funEnd(c, replayGame(moves, g.hq).hq) : endInfo(c);

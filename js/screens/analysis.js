@@ -6,6 +6,8 @@ import { moveComment, brilliantSteps } from '../chess/explain.js';
 import { Board } from '../ui/board.js';
 import { moveSound } from '../ui/sounds.js';
 import { reviewHtml } from '../ui/review.js';
+import { shareGame } from '../ui/share.js';
+import { OPENINGS, lineMoves } from '../chess/openings.js';
 
 let root, g, board, ply, unsub, progress = 0;
 
@@ -33,18 +35,20 @@ function layout() {
   const opp = opponentOf(g); const r = resultFor(g);
   root.innerHTML = `
   <div class="back"><button onclick="history.length>1?history.back():location.hash='#/games'">‹</button><div><h2>Analyse · vs ${esc(nameOf(opp, g))}</h2>
-    <small>${TC_ICON[g.tc.kind]} ${g.tc.label} · ${r === 'V' ? 'Victoire' : r === 'D' ? 'Défaite' : 'Nulle'} · ${Math.ceil(g.moves.length / 2)} coups</small></div></div>
+    <small>${TC_ICON[g.tc.kind]} ${g.tc.label} · ${r === 'V' ? 'Victoire' : r === 'D' ? 'Défaite' : 'Nulle'} · ${Math.ceil(g.moves.length / 2)} coups</small></div><button class="hdr-btn" id="share" aria-label="Partager">📤</button></div>
   <div class="prec" id="prec"></div>
   <div class="board-wrap"><div class="evalbar" id="ev"><i></i></div><div id="board"></div></div>
   <div class="box" id="cm" style="margin-top:8px"></div>
   <div class="ctrl"><button data-n="first">⏮</button><button data-n="prev">◀</button><button data-n="next">▶</button><button data-n="last">⏭</button></div>
   <div class="mlist" id="ml"></div>
+  <div class="box" id="theo" style="display:none"></div>
   <div class="box" id="sum"></div>
   <div class="box" id="bilan"><h4>Bilan de la partie</h4><div id="bil"></div></div>
   <div id="prog"></div>`;
   board = new Board(root.querySelector('#board'), { orientation: colorOf(g) || 'w' });
   root.querySelector('#board').classList.add('sm');
   root.querySelectorAll('[data-n]').forEach(b => b.onclick = () => nav(b.dataset.n));
+  root.querySelector('#share').onclick = () => shareGame(g);
 }
 
 function nav(n) {
@@ -122,7 +126,41 @@ function draw() {
     });
     sum.style.display = '';
   } else sum.style.display = 'none';
+  drawTheory();
   root.querySelector('#bilan').style.display = a ? '' : 'none';
   if (a) root.querySelector('#bil').innerHTML = reviewHtml(g);
   drawProgress();
+}
+
+// « Tu as quitté la théorie au coup X » : on cherche la ligne connue qui colle le plus longtemps à la partie.
+function theoryInfo() {
+  let best = null;
+  for (const o of OPENINGS) for (const v of o.variants) {
+    const l = lineMoves(v.line); let k = 0;
+    while (k < l.length && k < g.moves.length && l[k] === g.moves[k]) k++;
+    if (!best || k > best.k) best = { k, o, v, l, tied: [o] };
+    else if (k === best.k) best.tied.push(o);
+  }
+  return best && best.k >= 2 ? best : null;
+}
+function drawTheory() {
+  const el = root.querySelector('#theo'); const t = theoryInfo();
+  if (!t) { el.style.display = 'none'; return; }
+  const me = state.user.uid; const myCol = colorOf(g) || 'w';
+  const num = i => (i % 2 === 0 ? `${i / 2 + 1}.` : `${(i + 1) / 2}…`);
+  // Nom précis seulement si la partie a suivi une seule ouverture assez longtemps.
+  const opens = new Set(t.tied.map(o => o.id));
+  const name = opens.size > 1 ? 'Théorie des ouvertures' : t.tied.length > 1 ? t.o.name : (t.v.name.startsWith(t.o.name) ? t.v.name : `${t.o.name} · ${t.v.name}`);
+  let txt, jump = null;
+  if (t.k >= t.l.length) txt = `Vous avez suivi la théorie jusqu'au bout de la ligne que tu révises (${Math.ceil(t.l.length / 2)} coups). 👏`;
+  else if (t.k >= g.moves.length) txt = 'La partie s\'est arrêtée en pleine théorie.';
+  else {
+    const col = t.k % 2 === 0 ? 'w' : 'b'; const who = col === myCol ? 'Tu as' : `${esc(nameOf(col === 'w' ? g.white : g.black, g))} a`;
+    txt = `${who} quitté la théorie au coup <b>${num(t.k)}${frSan(g.moves[t.k])}</b>. La théorie : <b>${num(t.k)}${frSan(t.l[t.k])}</b>.`;
+    jump = t.k + 1;
+  }
+  el.style.display = '';
+  el.innerHTML = `<h4>📖 ${esc(name)}</h4><div style="font-size:13px;line-height:1.45">${txt}</div>${jump ? `<button class="pill" id="theo-go" style="margin-top:8px">Voir ce coup</button>` : ''}`;
+  el.querySelector('#theo-go')?.addEventListener('click', () => { ply = jump; draw(); root.querySelector('.board-wrap')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+  void me;
 }
