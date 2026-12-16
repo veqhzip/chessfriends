@@ -11,8 +11,17 @@ export class Board {
     this.selected = null; this.drag = null;
     this.el.classList.add('board');
     this.el.addEventListener('pointerdown', e => this.onDown(e));
+    // iPhone : quand on fait glisser une pièce, la page ne doit pas défiler.
+    this.el.addEventListener('touchstart', e => { if (this.canTouch(e)) e.preventDefault(); }, { passive: false });
+    this.el.addEventListener('touchmove', e => { if (this.drag || this.canTouch(e)) e.preventDefault(); }, { passive: false });
     window.addEventListener('pointermove', this._mv = e => this.onMove(e));
     window.addEventListener('pointerup', this._up = e => this.onUp(e));
+  }
+  // Le doigt est-il posé sur une pièce qu'on peut jouer ? (on bloque alors le défilement)
+  canTouch(e) {
+    const t = e.touches && e.touches[0]; if (!t) return false;
+    const sq = this.sqAt(t.clientX, t.clientY); if (!sq) return false;
+    try { return this.canMove(sq) || !!this.selected || !!this.state?.pickMode; } catch { return false; }
   }
   destroy() { window.removeEventListener('pointermove', this._mv); window.removeEventListener('pointerup', this._up); }
 
