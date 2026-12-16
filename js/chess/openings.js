@@ -45,6 +45,17 @@ export const OPENINGS = [
       { id: 'gd-slave', name: 'Défense slave', line: 'd4 d5 c4 c6 Nf3 Nf6 Nc3 dxc4 a4 Bf5 e3 e6 Bxc4 Bb4 O-O O-O Qe2 Nbd7 e4 Bg6 Bd3' },
     ],
   },
+  {
+    id: 'alien', name: 'Alien Gambit', color: 'w', base: 'e4 c6 d4 d5 Nc3 dxe4 Nxe4 Nf6 Ng5',
+    variants: [
+      { id: 'ali-fg4', name: 'Alien Gambit, 7…Fg4', line: 'e4 c6 d4 d5 Nc3 dxe4 Nxe4 Nf6 Ng5 h6 Nxf7 Kxf7 Nf3 Bg4 Ne5+ Ke8 Nxg4 Qd5 Ne3 Qf7 Bd3' },
+      { id: 'ali-ff5', name: 'Alien Gambit, 7…Ff5', line: 'e4 c6 d4 d5 Nc3 dxe4 Nxe4 Nf6 Ng5 h6 Nxf7 Kxf7 Nf3 Bf5 Ne5+ Kg8 Bc4+ e6 g4 Be4 Bxe6+ Kh7 f3 Qe7 Bb3 Nbd7 fxe4' },
+      { id: 'ali-e6', name: 'Alien Gambit, 7…e6', line: 'e4 c6 d4 d5 Nc3 dxe4 Nxe4 Nf6 Ng5 h6 Nxf7 Kxf7 Nf3 e6 Bd3 c5 Ne5+ Kg8 Bg6 Bd6 Nf7 Qe7 dxc5 Bxc5 Ne5' },
+      { id: 'ali-c5', name: 'Alien Gambit, 7…c5', line: 'e4 c6 d4 d5 Nc3 dxe4 Nxe4 Nf6 Ng5 h6 Nxf7 Kxf7 Nf3 c5 Bc4+ e6 Ne5+ Kg8 Be3 Nc6 Nxc6 bxc6 O-O' },
+      { id: 'ali-refus-ff5', name: 'Gambit évité, 5…Ff5', line: 'e4 c6 d4 d5 Nc3 dxe4 Nxe4 Nf6 Ng5 Bf5 Ne2 e6 Ng3 h6 Nf3 Bg6 Bd3 Bxd3 Qxd3' },
+      { id: 'ali-refus-c5', name: 'Gambit évité, 5…c5', line: 'e4 c6 d4 d5 Nc3 dxe4 Nxe4 Nf6 Ng5 c5 Bb5+ Nc6 Ne2 e6 Bxc6+ bxc6 O-O' },
+    ],
+  },
   // ---------- AVEC LES NOIRS ----------
   {
     id: 'sicilienne', name: 'Défense sicilienne', color: 'b', base: 'e4 c5',
