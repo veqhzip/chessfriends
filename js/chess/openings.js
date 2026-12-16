@@ -93,6 +93,10 @@ export const OPENINGS = [
     variants: [
       { id: 'sca-qa5', name: 'Avec …Da5', line: 'e4 d5 exd5 Qxd5 Nc3 Qa5 d4 Nf6 Nf3 Bf5 Bc4 e6 Bd2 c6 Qe2 Bb4 O-O-O Nbd7 a3 Bxc3 Bxc3 Qc7' },
       { id: 'sca-qa5-cf3', name: 'Avec …Da5, 4.Cf3', line: 'e4 d5 exd5 Qxd5 Nc3 Qa5 Nf3 Nf6 d4 Bf5 Ne5 c6 Bc4 e6 O-O Nbd7 Nxd7 Nxd7' },
+      { id: 'sca-avance-c3', name: 'Avance 2.e5, 4.c3', line: 'e4 d5 e5 Bf5 d4 e6 c3 c5 Nf3 Nc6 Be2 Qb6 O-O cxd4 cxd4 Nge7' },
+      { id: 'sca-avance-cf3', name: 'Avance 2.e5, 4.Cf3', line: 'e4 d5 e5 Bf5 d4 e6 Nf3 c5 c3 Nc6 Be2 Qb6 O-O cxd4 cxd4 Nge7' },
+      { id: 'sca-avance-fd3', name: 'Avance 2.e5, 4.Fd3', line: 'e4 d5 e5 Bf5 d4 e6 Bd3 Bxd3 Qxd3 c5 c3 Nc6 Nf3 Qb6 O-O cxd4 cxd4 Nge7' },
+      { id: 'sca-avance-3cf3', name: 'Avance 2.e5, 3.Cf3', line: 'e4 d5 e5 Bf5 Nf3 e6 d4 c5 c3 Nc6 Be2 Qb6 O-O cxd4 cxd4 Nge7' },
       { id: 'sca-d4', name: 'Contre 3.d4', line: 'e4 d5 exd5 Qxd5 d4 Nf6 Nf3 Bf5 c4 Qa5+ Bd2 Qb6 Qb3 Qxb3 axb3 c6 Nc3 e6' },
     ],
   },

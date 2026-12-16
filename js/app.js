@@ -21,6 +21,7 @@ const ROUTES = [
   [/^\/games$/, games, 'games'],
   [/^\/analysis\/([^/]+)(?:\/(\d+))?$/, analysis, 'games'],
   [/^\/openings$/, openings, 'openings'],
+  [/^\/opening\/([^/]+)$/, openings, 'openings', 'detail'],
   [/^\/review$/, trainer, 'openings', 'review'],
   [/^\/train\/([^/]+)(?:\/([^/]+))?$/, trainer, 'openings'],
   [/^\/stats$/, stats, 'stats'],

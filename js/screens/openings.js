@@ -1,10 +1,35 @@
 import { state, avatar, frSan } from '../state.js';
 import { OPENINGS, lineMoves } from '../chess/openings.js';
-import { openingProgress, reviewList } from '../chess/progress.js';
+import { openingProgress, reviewList, stagesDone, stageCount, isMastered, toReview } from '../chess/progress.js';
+import { OPENING_BY_ID } from '../chess/openings.js';
 
-let root, tab = 'w';
-export function render(r) { root = r; draw(); }
-export function onData() { draw(); }
+let root, tab = 'w', detail = null;
+export function render(r, params, sub) { root = r; detail = sub === 'detail' ? OPENING_BY_ID[params[0]] : null; if (sub === 'detail' && !detail) { location.hash = '#/openings'; return; } detail ? drawDetail() : draw(); }
+export function onData() { detail ? drawDetail() : draw(); }
+
+// Groupes de variantes : même nom avant la virgule (ex. « Avance 2.e5, 4.c3 » → « Avance 2.e5 »).
+export function groupsOf(o) {
+  const g = new Map();
+  for (const v of o.variants) { const k = v.name.split(',')[0]; if (!g.has(k)) g.set(k, []); g.get(k).push(v); }
+  return [...g.entries()].map(([name, vs], i) => ({ name, vs, key: 'g' + i }));
+}
+
+// Écran d'une ouverture : aléatoire, aléatoire dans un groupe, ou une variante précise.
+function drawDetail() {
+  const o = detail; const p = openingProgress(o);
+  const base = o.id === 'londres' ? '1.d4 d5 2.Ff4' : fmtLine(o.base);
+  const vrow = v => {
+    const n = stageCount(v.id), d = Math.min(stagesDone(v.id), n);
+    const st = toReview(v.id) ? '<span class="warn">à revoir</span>' : isMastered(v.id) ? '<span style="color:var(--green);font-weight:800">✓ maîtrisée</span>' : `<span style="color:var(--muted);font-weight:700">étape ${d}/${n}</span>`;
+    return `<button class="vrow" data-v="${v.id}"><div class="t"><b>${v.name}</b><code>${fmtLine(v.line.split(' ').slice(0, 8).join(' '))}…</code></div>${st}<span style="color:#94a3b8;font-size:18px">›</span></button>`;
+  };
+  root.innerHTML = `
+  <div class="back"><button onclick="location.hash='#/openings'">‹</button><div><h2>${o.name}</h2><small>Tu joues les ${o.color === 'w' ? 'Blancs' : 'Noirs'} · ${base}</small></div></div>
+  <button class="rev" data-go="${o.id}"><div style="font-size:30px">🎲</div><div><b>Aléatoire</b><small>Toutes les variantes au hasard · ${p.done}/${p.total} maîtrisées</small></div></button>
+  ${groupsOf(o).map(gr => `<div class="vgroup"><div class="vgh"><span>${gr.name}</span>${gr.vs.length > 1 ? `<button class="pill" data-go="${o.id}/${gr.key}">🎲 Au hasard</button>` : ''}</div>${gr.vs.map(vrow).join('')}</div>`).join('')}`;
+  root.querySelectorAll('[data-go]').forEach(b => b.onclick = () => location.hash = `#/train/${b.dataset.go}`);
+  root.querySelectorAll('[data-v]').forEach(b => b.onclick = () => location.hash = `#/train/${o.id}/${b.dataset.v}`);
+}
 
 const fmtLine = s => lineMoves(s).map((m, i) => (i % 2 === 0 ? `${i / 2 + 1}.` : '') + frSan(m)).join(' ');
 
@@ -23,6 +48,6 @@ function draw() {
       <div class="meta"><span>${p.done}/${p.total} variantes maîtrisées · ${p.stepsDone}/${p.steps} étapes</span><span>›</span></div></button>`;
   }).join('')}`;
   root.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { tab = b.dataset.t; draw(); });
-  root.querySelectorAll('[data-o]').forEach(b => b.onclick = () => location.hash = `#/train/${b.dataset.o}`);
+  root.querySelectorAll('[data-o]').forEach(b => b.onclick = () => location.hash = `#/opening/${b.dataset.o}`);
   root.querySelector('#rev')?.addEventListener('click', () => location.hash = '#/review');
 }

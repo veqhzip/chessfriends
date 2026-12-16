@@ -6,7 +6,7 @@ import { Board } from '../ui/board.js';
 import { play, moveSound } from '../ui/sounds.js';
 
 let root, board, opening, variant, line, ply, errors, shown, timer, reviewQueue, lastVariant, msg, done;
-let stages, stage, startPly, endPly, replaying;
+let stages, stage, startPly, endPly, replaying, pool = null, poolName = null, fixed = false;
 
 export function render(r, params, sub) {
   root = r; reviewQueue = sub === 'review' ? reviewList() : null;
@@ -14,14 +14,21 @@ export function render(r, params, sub) {
   const first = reviewQueue ? VARIANT_BY_ID[reviewQueue[0]] : null;
   opening = first ? first.opening : OPENING_BY_ID[params[0]];
   if (!opening) { location.hash = '#/openings'; return; }
-  lastVariant = null;
-  if (first) startVariant(first.id, failStage(first.id) ?? 0);
+  lastVariant = null; pool = null; poolName = null; fixed = !first && !!params[1] && !/^g\d+$/.test(params[1]);
+  // « gN » = au hasard dans un groupe de variantes (ex. Avance 2.e5).
+  if (!first && params[1] && /^g\d+$/.test(params[1])) {
+    const groups = new Map(); for (const v of opening.variants) { const k = v.name.split(',')[0]; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(v); }
+    const gr = [...groups.entries()][+params[1].slice(1)];
+    if (gr) { poolName = gr[0]; pool = gr[1]; }
+    startVariant(null);
+  } else if (first) startVariant(first.id, failStage(first.id) ?? 0);
   else startVariant(params[1]);
   return () => { clearTimeout(timer); board && board.destroy(); board = null; };
 }
 
 function pickVariant() {
-  const vs = opening.variants.filter(v => v.id !== lastVariant || opening.variants.length === 1);
+  const all = pool || opening.variants;
+  const vs = all.filter(v => v.id !== lastVariant || all.length === 1);
   const weight = v => (toReview(v.id) ? 4 : !prog(v.id) ? 3 : isMastered(v.id) ? 1 : 2);
   const total = vs.reduce((s, v) => s + weight(v), 0); let x = Math.random() * total;
   for (const v of vs) { x -= weight(v); if (x <= 0) return v; }
@@ -69,13 +76,14 @@ function subtitle() {
   const shared = new Set(matches.map(v => v.name.split(',')[0])).size === 1;
   if (matches.length === 1) name = variant.name;
   else if (matches.length > 1 && shared && (matches.length < opening.variants.length || stage > 0)) name = variant.name.split(',')[0];
+  if (fixed) name = variant.name; // variante choisie à la main : on affiche son nom tout de suite
   const side = `Tu joues les ${opening.color === 'w' ? 'Blancs' : 'Noirs'}`;
-  return name ? `${name} · étape ${stage + 1}/${stages.length}` : stage > 0 ? `${side} · étape ${stage + 1}/${stages.length}` : `${side} · variante au hasard`;
+  return name ? `${name} · étape ${stage + 1}/${stages.length}` : stage > 0 ? `${side} · étape ${stage + 1}/${stages.length}` : `${poolName ? poolName : side} · variante au hasard`;
 }
 
 function layout() {
   root.innerHTML = `
-  <div class="back"><button onclick="location.hash='#/openings'">‹</button><div><h2>${reviewQueue ? '🔁 Révision · ' : ''}${opening.name}</h2>
+  <div class="back"><button onclick="location.hash='${reviewQueue ? '#/openings' : '#/opening/' + opening.id}'">‹</button><div><h2>${reviewQueue ? '🔁 Révision · ' : ''}${opening.name}</h2>
     <small id="sub"></small></div></div>
   <div class="prec" id="pg"></div>
   <div class="board-wrap"><div id="board"></div></div>
@@ -108,13 +116,16 @@ function drawTree() {
   root.querySelector('#tree').innerHTML = `<div style="font-weight:800;margin-bottom:2px">S'il joue… tu joues…</div>` + rows.map(r => {
     const cur = r.ids.includes(variant.id) && ply > r.ply; // le bot a déjà joué ce coup
     // Branche encore atteignable dans cette variante (même début, et le bot n'a pas déjà choisi un autre coup).
-    const reachable = line.slice(0, r.ply).join(' ') === r.prefix && (ply <= r.ply || line[r.ply] === r.bot);
+    const reachable = line.slice(0, r.ply).join(' ') === r.prefix && (ply <= r.ply || line[r.ply] === r.bot) && (!fixed || line[r.ply] === r.bot);
     const reveal = !reachable || ply > r.ply + 1; // on ne dévoile jamais une réponse encore à trouver (même plus loin dans la variante)
     const st = cur && !done ? '<span style="color:#3b82f6;font-weight:800">en cours</span>'
       : r.ids.some(toReview) ? '<span class="warn">à revoir</span>'
       : r.ids.every(isMastered) ? '<span style="color:var(--green);font-weight:800">✓</span>' : '<span style="color:var(--muted)">—</span>';
     const lbl = (n, san) => moveLabel(n, san).replace('. ', '.').replace('… ', '…');
-    return `<div class="vr"><span class="m">${lbl(r.ply, r.bot)}</span><span class="vn">→ ${reveal ? `<b>${lbl(r.ply + 1, r.answer)}</b>` : '<b>?</b>'} · ${r.name}</span>${st}</div>`;
+    // Même coup du bot dans deux contextes (ex. 3.d4) : on affiche le coup d'avant pour les distinguer.
+    const dup = rows.some(o => o !== r && o.ply === r.ply && o.bot === r.bot);
+    const pre = dup && r.ply > 0 ? `<small style="opacity:.6;font-weight:600">${lbl(r.ply - 1, r.prefix.split(' ').pop())}</small> ` : '';
+    return `<div class="vr"><span class="m">${pre}${lbl(r.ply, r.bot)}</span><span class="vn">→ ${reveal ? `<b>${lbl(r.ply + 1, r.answer)}</b>` : '<b>?</b>'} · ${r.name}</span>${st}</div>`;
   }).join('');
 }
 
@@ -177,7 +188,7 @@ async function finishStage() {
   let buttons = [];
   if (ok && !last) buttons.push(btn('deeper', `Continuer cette variante ▶ étape ${stage + 2}/${n}`));
   if (reviewQueue) buttons.push(reviewQueue.length ? btn('next', ok ? 'Variante suivante' : 'Recommencer', ok && !last ? 'grey' : '') : '<span class="pill">Révision terminée ✓</span>');
-  else buttons.push(btn('next', 'Variante suivante', ok && !last ? 'grey' : ''));
+  else buttons.push(btn('next', pool ? `Suivante (${poolName})` : 'Variante au hasard', ok && !last ? 'grey' : ''));
   buttons.push(btn('again', ok ? 'Rejouer' : 'Rejouer l\'étape', 'grey'), btn('back', 'Retour', 'blue'));
   msg = {
     title: ok ? (last ? `Variante maîtrisée : ${variant.name} 🏆` : `Réussi ! Étape ${stage + 1}/${n} 🏆`) : `Étape ${stage + 1}/${n} : à revoir`,
@@ -189,9 +200,10 @@ async function finishStage() {
 }
 
 function endAction(a) {
-  if (a === 'back') { location.hash = '#/openings'; return; }
+  if (a === 'back') { location.hash = reviewQueue ? '#/openings' : `#/opening/${opening.id}`; return; }
   if (a === 'again') { startVariant(variant.id, stage); return; }
   if (a === 'deeper') { startVariant(variant.id, stage + 1); return; }
+  fixed = false;
   if (reviewQueue) {
     if (!reviewQueue.length) { location.hash = '#/openings'; return; }
     const id = reviewQueue.find(x => x !== variant.id) || reviewQueue[0];
