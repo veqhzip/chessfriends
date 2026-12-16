@@ -1,0 +1,116 @@
+import { backend } from '../backend/index.js';
+import { state, esc, nameOf, TC_ICON, frSan, moveLabel, settings } from '../state.js';
+import { chessFromMoves, colorOf, opponentOf, resultFor } from '../chess/game.js';
+import { analyzeGame, CLASSES, ANALYSIS_VERSION, winPct, evalText, uciToSan } from '../chess/analysis.js';
+import { moveComment, brilliantSteps } from '../chess/explain.js';
+import { Board } from '../ui/board.js';
+import { moveSound } from '../ui/sounds.js';
+
+let root, g, board, ply, unsub, progress = 0;
+
+export function render(r, [id, startPly]) {
+  root = r; g = null; ply = startPly != null ? +startPly + 1 : null; progress = 0;
+  root.innerHTML = `<div style="padding:40px;text-align:center"><span class="spin"></span></div>`;
+  unsub = backend.watch(`games/${id}`, doc => {
+    if (!doc) return;
+    const first = !g; g = doc;
+    if (ply == null) ply = g.moves.length;
+    if (first) layout();
+    draw();
+    if ((!g.analysis || g.analysis.v !== ANALYSIS_VERSION) && g.moves.length >= 2) start();
+  });
+  return () => { unsub && unsub(); board && board.destroy(); board = null; };
+}
+
+let started = false;
+function start() {
+  if (started) return; started = true;
+  analyzeGame(g, p => { progress = p; drawProgress(); }).catch(e => { root.querySelector('#prog').innerHTML = 'Analyse impossible : ' + esc(e.message || e); }).finally(() => { started = false; });
+}
+
+function layout() {
+  const opp = opponentOf(g); const r = resultFor(g);
+  root.innerHTML = `
+  <div class="back"><button onclick="history.length>1?history.back():location.hash='#/games'">‹</button><div><h2>Analyse · vs ${esc(nameOf(opp, g))}</h2>
+    <small>${TC_ICON[g.tc.kind]} ${g.tc.label} · ${r === 'V' ? 'Victoire' : r === 'D' ? 'Défaite' : 'Nulle'} · ${Math.ceil(g.moves.length / 2)} coups</small></div></div>
+  <div class="prec" id="prec"></div>
+  <div class="board-wrap"><div class="evalbar" id="ev"><i></i></div><div id="board"></div></div>
+  <div class="box" id="cm" style="margin-top:8px"></div>
+  <div class="ctrl"><button data-n="first">⏮</button><button data-n="prev">◀</button><button data-n="next">▶</button><button data-n="last">⏭</button></div>
+  <div class="mlist" id="ml"></div>
+  <div class="box" id="sum"></div>
+  <div id="prog"></div>`;
+  board = new Board(root.querySelector('#board'), { orientation: colorOf(g) || 'w' });
+  root.querySelector('#board').classList.add('sm');
+  root.querySelectorAll('[data-n]').forEach(b => b.onclick = () => nav(b.dataset.n));
+}
+
+function nav(n) {
+  const max = g.moves.length;
+  const np = n === 'first' ? 0 : n === 'prev' ? Math.max(0, ply - 1) : n === 'next' ? Math.min(max, ply + 1) : max;
+  if (np === ply + 1) moveSound(g.moves[ply]);
+  ply = np; draw();
+}
+
+function drawProgress() {
+  const el = root.querySelector('#prog'); if (!el) return;
+  el.innerHTML = g.analysis && g.analysis.v === ANALYSIS_VERSION ? '' : `<div class="progress"><span class="spin"></span> Analyse de Stockfish en cours… ${Math.round(progress * 100)} %<div class="bar"><i style="width:${Math.round(progress * 100)}%"></i></div></div>`;
+}
+
+function draw() {
+  if (!board) return;
+  const a = g.analysis && g.analysis.v === ANALYSIS_VERSION ? g.analysis : null;
+  const me = state.user.uid; const myCol = colorOf(g) || 'w';
+  const c = chessFromMoves(g.moves.slice(0, ply));
+  const hist = c.history({ verbose: true }); const last = hist[hist.length - 1];
+  const i = ply - 1; // coup affiché
+  const cls = a && i >= 0 ? a.classes[i] : null;
+  const badges = cls && last ? { [last.to]: { text: CLASSES[cls].sym, color: CLASSES[cls].color } } : {};
+  let arrow = null;
+  if (a && i >= 0 && cls && !['best', 'brilliant', 'book'].includes(cls) && a.evals[i].best) { const b = a.evals[i].best; arrow = [b.slice(0, 2), b.slice(2, 4)]; }
+  board.set({ fen: c.fen(), lastMove: last ? [last.from, last.to] : null, movable: null, badges, arrow });
+
+  // Barre d'évaluation (du point de vue de l'échiquier).
+  const ev = root.querySelector('#ev'); const show = settings().showEval && a;
+  ev.style.visibility = show ? 'visible' : 'hidden';
+  if (a) { const w = winPct(a.evals[ply]); const top = myCol === 'w' ? 100 - w : w; ev.querySelector('i').style.height = `${top}%`; ev.style.flexDirection = 'column'; ev.style.background = '#fff'; ev.querySelector('i').style.background = '#1b1b1b'; if (myCol === 'b') { ev.style.background = '#1b1b1b'; ev.querySelector('i').style.background = '#fff'; } }
+
+  const opp = opponentOf(g);
+  root.querySelector('#prec').innerHTML = a ? `<span>${esc(nameOf(g.white, g))} <b>${a.acc.w ?? '—'} %</b></span><span>${esc(nameOf(g.black, g))} <b>${a.acc.b ?? '—'} %</b></span>` : '';
+
+  // Commentaire du coup.
+  const cm = root.querySelector('#cm');
+  if (i < 0) cm.innerHTML = `<div class="mv"><div class="ico" style="background:#64748b">♟</div><div><b>Position de départ</b><small>${a?.book ? 'Ouverture : ' + esc(a.book) : 'Avance coup par coup avec ▶.'}</small></div></div>`;
+  else if (!a) cm.innerHTML = `<div class="mv"><div class="ico" style="background:#64748b">…</div><div><b>${moveLabel(i, g.moves[i])}</b><small>L'analyse arrive…</small></div></div>`;
+  else {
+    const K = CLASSES[cls]; const before = chessFromMoves(g.moves.slice(0, i));
+    const bestSan = a.evals[i].best ? uciToSan(before.fen(), [a.evals[i].best], 1)[0] : null;
+    const nextMate = a.evals[ply]?.mate != null && Math.sign(a.evals[ply].mate) === (i % 2 === 0 ? -1 : 1);
+    const mover = i % 2 === 0 ? g.white : g.black;
+    let txt = moveComment(cls, { bestSan, bookName: a.book, nextMate });
+    const br = a.brill.find(b => b.ply === i);
+    if (br) txt = brilliantSteps(br, esc(nameOf(mover === me ? opp : me, g)), esc(nameOf(mover, g)), mover === me).join('<br>');
+    cm.innerHTML = `<div class="mv"><div class="ico" style="background:${K.color}">${K.sym}</div><div><b>${moveLabel(i, g.moves[i])} · ${K.label}</b>
+      <small>${txt}</small><small style="margin-top:3px">Évaluation : <b style="display:inline;font-size:13px">${evalText(a.evals[ply], myCol)}</b></small></div></div>`;
+  }
+
+  // Liste des coups cliquable.
+  const ml = root.querySelector('#ml');
+  ml.innerHTML = g.moves.map((m, k) => {
+    const K = a ? CLASSES[a.classes[k]] : null;
+    const sym = K && ['brilliant', 'inaccuracy', 'mistake', 'blunder'].includes(a.classes[k]) ? `<i style="background:${K.color}">${K.sym}</i>` : '';
+    return `<button data-p="${k + 1}" class="${k + 1 === ply ? 'cur' : ''}">${k % 2 === 0 ? (k / 2 + 1) + '.' : ''}${frSan(m)}${sym}</button>`;
+  }).join('');
+  ml.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { ply = +b.dataset.p; draw(); });
+  ml.querySelector('.cur')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+
+  // Récap des coups du joueur.
+  const sum = root.querySelector('#sum');
+  if (a) {
+    const count = k => a.classes.filter((x, j) => x === k && (j % 2 === 0 ? 'w' : 'b') === myCol).length;
+    const keys = ['brilliant', 'best', 'excellent', 'good', 'book', 'inaccuracy', 'mistake', 'blunder'];
+    sum.innerHTML = `<h4>Tes coups</h4><div class="stats4">${keys.map(k => `<div class="st"><div class="ico" style="background:${CLASSES[k].color}">${CLASSES[k].sym}</div><b>${count(k)}</b>${CLASSES[k].short}</div>`).join('')}</div>`;
+    sum.style.display = '';
+  } else sum.style.display = 'none';
+  drawProgress();
+}

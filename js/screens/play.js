@@ -1,0 +1,213 @@
+import { backend } from '../backend/index.js';
+import { state, esc, avatar, nameOf, profileOf, fmtClock, settings, TC_ICON, frSan, toast } from '../state.js';
+import {
+  gamePath, chessFromMoves, makeMove, colorOf, opponentOf, turnOf, remaining, claimTimeout, resign,
+  offerDraw, answerDraw, requestUndo, answerUndo, pauseGame, setReady, rematch, acceptGame, declineGame, resultFor,
+} from '../chess/game.js';
+import { Board } from '../ui/board.js';
+import { play, buzz, moveSound } from '../ui/sounds.js';
+import { openModal, confirmBox } from '../ui/modal.js';
+
+let root, g, board, unsub, tick, gameId, lastLen = -1, lastStatus = null, endShown = false, cd = null, myColor;
+
+export function render(r, [id]) {
+  root = r; gameId = id; g = null; lastLen = -1; lastStatus = null; endShown = false;
+  root.innerHTML = `<div style="padding:40px;text-align:center"><span class="spin"></span></div>`;
+  unsub = backend.watch(gamePath(id), doc => { if (!doc) { root.innerHTML = '<div class="empty" style="margin-top:40px">Partie introuvable.</div>'; return; } onGame(doc); });
+  tick = setInterval(onTick, 100);
+  return () => { unsub && unsub(); clearInterval(tick); board && board.destroy(); board = null; state.pauseDiscreet = false; cd && cd.remove(); cd = null; document.querySelector('.modal.endm')?.remove(); };
+}
+export function onData() { if (g) drawStatic(); }
+
+function onGame(doc) {
+  const first = !g;
+  g = doc; myColor = colorOf(g) || 'w';
+  state.pauseDiscreet = !!g.pause;
+  if (first) layout();
+  // Son et vibration quand l'adversaire joue.
+  if (lastLen >= 0 && g.moves.length > lastLen) {
+    moveSound(g.moves[g.moves.length - 1]);
+    if (turnOf(g) === myColor) buzz(40);
+  }
+  if (lastStatus && lastStatus !== 'finished' && g.status === 'finished') { play('end'); buzz([60, 60, 60]); }
+  lastLen = g.moves.length; lastStatus = g.status;
+  drawStatic();
+}
+
+function layout() {
+  root.innerHTML = `
+    <div class="back"><button onclick="location.hash='#/'">‹</button><div style="flex:1"><h2 id="title"></h2><small id="sub"></small></div></div>
+    <div class="pl" id="opp"></div>
+    <div class="board-wrap" id="bw"><div id="board"></div></div>
+    <div class="pl" id="me"></div>
+    <div id="banners"></div>
+    <div class="moves" id="moves"></div>
+    <div class="acts" id="acts">
+      <button class="pz" id="b-pause"><i><span class="pzi"></span></i>Pause</button>
+      <button id="b-undo"><i>↶</i>Annuler</button>
+      <button id="b-draw"><i>½</i>Nulle</button>
+      <button class="red" id="b-resign"><i>⚑</i>Abandon</button>
+    </div>`;
+  board = new Board(root.querySelector('#board'), { orientation: myColor, onMove });
+  root.querySelector('#b-pause').onclick = () => { pauseGame(g); };
+  root.querySelector('#b-undo').onclick = async () => { await requestUndo(g); toast('Demande envoyée'); };
+  root.querySelector('#b-draw').onclick = async () => { if (await confirmBox('Proposer la nulle ?', `${esc(nameOf(opponentOf(g), g))} pourra accepter ou refuser.`, 'Proposer')) { await offerDraw(g); toast('Nulle proposée'); } };
+  root.querySelector('#b-resign').onclick = async () => { if (await confirmBox('Abandonner ?', 'La partie sera comptée comme une défaite.', 'Abandonner', 'Continuer', true)) resign(g); };
+}
+
+async function onMove(from, to, promo) {
+  if (!canPlay()) return;
+  const c = chessFromMoves(g.moves);
+  let mv; try { mv = c.move({ from, to, promotion: promo }); } catch { return; }
+  if (settings().confirmMove) {
+    // Aperçu du coup avant confirmation.
+    board.set({ fen: c.fen(), lastMove: [from, to], movable: null });
+    const ok = await confirmBox(`Jouer ${frSan(mv.san)} ?`, '', 'Jouer', 'Annuler');
+    if (!ok) { drawStatic(); return; }
+  }
+  moveSound(mv.san);
+  // Affichage immédiat, puis envoi.
+  board.set({ fen: c.fen(), lastMove: [from, to], movable: null });
+  lastLen = g.moves.length + 1;
+  const res = await makeMove(g, from, to, promo);
+  if (!res) drawStatic();
+}
+
+function canPlay() {
+  return g && g.status === 'active' && !g.pause && turnOf(g) === myColor && colorOf(g) && !(g.resumeAt && backend.now() < g.resumeAt);
+}
+
+function captured(color) {
+  // Pièces de la couleur `color` qui ont été prises.
+  const start = { p: 8, n: 2, b: 2, r: 2, q: 1 };
+  const c = chessFromMoves(g.moves); const count = { p: 0, n: 0, b: 0, r: 0, q: 0 };
+  for (const row of c.board()) for (const sq of row) if (sq && sq.color === color && sq.type !== 'k') count[sq.type]++;
+  const set = settings().pieces; let html = ''; let val = 0;
+  const V = { p: 1, n: 3, b: 3, r: 5, q: 9 };
+  for (const t of ['q', 'r', 'b', 'n', 'p']) { const n = Math.max(0, start[t] - count[t]); val += n * V[t]; for (let i = 0; i < n; i++) html += `<img src="pieces/${set}/${color}${t.toUpperCase()}.svg" style="width:16px;height:16px;margin-right:-5px;vertical-align:-3px">`; }
+  return { html, val };
+}
+
+function playerRow(uid, color, isMe) {
+  const p = isMe ? state.profile : profileOf(uid);
+  const capt = captured(color === 'w' ? 'b' : 'w'); const theirs = captured(color);
+  const adv = capt.val - theirs.val;
+  const colName = color === 'w' ? 'Blancs' : 'Noirs';
+  return `${avatar(p || { pseudo: nameOf(uid, g) }, 40)}<div class="t"><b>${esc(nameOf(uid, g))}</b><small>${colName} ${capt.html || ''} ${adv > 0 ? `<b style="display:inline;font-size:12px">+${adv}</b>` : ''}</small></div><div class="clock" data-clock="${color}"></div>`;
+}
+
+function drawStatic() {
+  if (!g || !board) return;
+  const opp = opponentOf(g);
+  root.querySelector('#title').textContent = `vs ${nameOf(opp, g)}`;
+  root.querySelector('#sub').textContent = `${TC_ICON[g.tc.kind]} ${g.tc.label}`;
+  root.querySelector('#opp').innerHTML = playerRow(opp, myColor === 'w' ? 'b' : 'w', false);
+  root.querySelector('#me').innerHTML = playerRow(state.user.uid, myColor, true);
+  const c = chessFromMoves(g.moves);
+  const hist = c.history({ verbose: true }); const last = hist[hist.length - 1];
+  root.querySelector('#bw').classList.toggle('blur', !!g.pause);
+  board.set({ fen: c.fen(), lastMove: last ? [last.from, last.to] : null, movable: canPlay() ? myColor : null });
+
+  // Liste des coups.
+  let ml = '';
+  g.moves.forEach((m, i) => { if (i % 2 === 0) ml += `${i / 2 + 1}. `; ml += (i === g.moves.length - 1 ? `<b>${frSan(m)}</b>` : frSan(m)) + ' '; if (i % 2 === 1) ml += '&nbsp;'; });
+  const mEl = root.querySelector('#moves'); mEl.innerHTML = ml || '<span style="opacity:.6">Les blancs commencent</span>'; mEl.scrollLeft = mEl.scrollWidth;
+  mEl.classList.toggle('blur', !!g.pause);
+  if (g.pause) mEl.style.filter = 'blur(6px)'; else mEl.style.filter = '';
+
+  // Bandeaux : tour, invitations, propositions.
+  const me = state.user.uid; let b = '';
+  if (g.status === 'invited') {
+    b = g.createdBy === me ? `<div class="banner"><div class="t">⏳ En attente que ${esc(nameOf(opp, g))} rejoigne la partie…</div><button class="no" id="cancel">Annuler</button></div>`
+      : `<div class="banner"><div class="t">${esc(nameOf(opp, g))} t'invite à jouer</div><button id="acc">Rejoindre</button><button class="no" id="dec">Refuser</button></div>`;
+  } else if (g.status === 'declined') b = `<div class="banner"><div class="t">Invitation annulée ou refusée.</div></div>`;
+  else if (g.status === 'active') {
+    if (!g.pause) b += canPlay() || (turnOf(g) === myColor) ? `<div class="turn">À toi de jouer !</div>` : `<div class="turn wait">Au tour de ${esc(nameOf(opp, g))}…</div>`;
+    if (g.drawOffer && g.drawOffer !== me) b += `<div class="banner"><div class="t">½ ${esc(nameOf(opp, g))} propose la nulle</div><button data-ans="draw-y">Accepter</button><button class="no" data-ans="draw-n">Refuser</button></div>`;
+    if (g.drawOffer === me) b += `<div class="banner"><div class="t">½ Nulle proposée, en attente…</div></div>`;
+    if (g.undoReq && g.undoReq !== me) b += `<div class="banner"><div class="t">↶ ${esc(nameOf(opp, g))} demande d'annuler son coup</div><button data-ans="undo-y">Accepter</button><button class="no" data-ans="undo-n">Refuser</button></div>`;
+    if (g.undoReq === me) b += `<div class="banner"><div class="t">↶ Demande d'annulation envoyée…</div></div>`;
+  }
+  root.querySelector('#banners').innerHTML = b;
+  root.querySelector('#cancel')?.addEventListener('click', () => { declineGame(g); location.hash = '#/'; });
+  root.querySelector('#acc')?.addEventListener('click', () => acceptGame(g));
+  root.querySelector('#dec')?.addEventListener('click', () => { declineGame(g); location.hash = '#/'; });
+  root.querySelectorAll('[data-ans]').forEach(x => x.onclick = () => {
+    const a = x.dataset.ans;
+    if (a.startsWith('draw')) answerDraw(g, a.endsWith('y')); else answerUndo(g, a.endsWith('y'));
+  });
+
+  // Boutons.
+  const active = g.status === 'active';
+  const myMoves = g.moves.filter((_, i) => (i % 2 === 0 ? 'w' : 'b') === myColor).length;
+  root.querySelector('#b-pause').disabled = !active || !!g.pause;
+  root.querySelector('#b-undo').disabled = !active || !!g.pause || !myMoves || !!g.undoReq;
+  root.querySelector('#b-draw').disabled = !active || !!g.pause || !!g.drawOffer || g.moves.length < 2;
+  root.querySelector('#b-resign').disabled = !active || !!g.pause;
+  root.querySelector('#acts').style.display = g.status === 'active' ? '' : 'none';
+
+  drawPause();
+  if (g.status === 'finished' && !endShown) { endShown = true; showEnd(); }
+  onTick();
+}
+
+let pauseBox = null;
+function drawPause() {
+  if (!g.pause) { pauseBox && pauseBox.remove(); pauseBox = null; return; }
+  const me = state.user.uid; const opp = opponentOf(g);
+  const who = g.pause.by === me ? 'Tu as mis en pause' : `${esc(nameOf(g.pause.by, g))} a mis en pause`;
+  const row = uid => `<div class="rd">${avatar(uid === me ? state.profile : profileOf(uid), 30)}${esc(nameOf(uid, g))}<span style="background:${g.pause.ready?.[uid] ? 'var(--green)' : 'var(--grey)'}">${g.pause.ready?.[uid] ? 'Prêt ✓' : 'En pause'}</span></div>`;
+  const html = `<div class="bigico"><span class="pzi" style="font-size:40px"></span></div><h2>Partie en pause</h2><p>${who} · pendules arrêtées<br>Mode discret activé</p>
+    ${row(me)}${row(opp)}
+    ${g.pause.ready?.[me] ? `<button class="btn ghost" disabled>En attente de ${esc(nameOf(opp, g))}…</button>` : `<button class="btn green" data-act="ready">Je suis prêt</button>`}`;
+  if (!pauseBox) {
+    const m = openModal(html, { dismiss: false, onClick: a => { if (a === 'ready') setReady(g); } });
+    pauseBox = m.el; pauseBox.style.background = 'rgba(5,8,15,.25)';
+  } else pauseBox.querySelector('.sheet').innerHTML = html;
+}
+
+function onTick() {
+  if (!g || !root.querySelector('#me')) return;
+  const t = backend.now();
+  for (const color of ['w', 'b']) {
+    const el = root.querySelector(`[data-clock="${color}"]`); if (!el) continue;
+    const ms = remaining(g, color, t);
+    el.textContent = g.tc.base ? fmtClock(ms) : '∞';
+    const running = g.status === 'active' && !g.pause && turnOf(g) === color;
+    el.className = 'clock' + (g.pause ? ' off' : running ? (g.tc.base && ms < 20000 ? ' low' : ' on') : '');
+    if (running && g.tc.base && ms <= 0 && !(g.resumeAt && t < g.resumeAt)) { claimTimeout(g, color); g = { ...g, status: 'finished' }; }
+  }
+  // Compte à rebours 3-2-1 à la reprise.
+  if (g.resumeAt && t < g.resumeAt && g.status === 'active') {
+    const n = Math.ceil((g.resumeAt - t) / 1000);
+    if (!cd) { cd = document.createElement('div'); cd.className = 'countdown'; document.body.appendChild(cd); }
+    if (cd.textContent !== String(n)) { cd.textContent = n; }
+  } else if (cd) { cd.remove(); cd = null; if (g.status === 'active') drawStatic(); }
+}
+
+function showEnd() {
+  const r = resultFor(g); const opp = opponentOf(g);
+  const title = r === 'V' ? 'Victoire !' : r === 'D' ? 'Défaite' : 'Partie nulle';
+  const reason = { mat: 'par échec et mat', abandon: 'par abandon', 'temps écoulé': 'au temps', pat: 'par pat', 'matériel insuffisant': 'matériel insuffisant', 'répétition': 'par répétition', 'règle des 50 coups': 'règle des 50 coups', 'nulle acceptée': 'nulle acceptée' }[g.result.reason] || g.result.reason;
+  const winnerUid = r === 'V' ? state.user.uid : r === 'D' ? opp : null;
+  const emoji = winnerUid ? (g.emojis?.[winnerUid] || (winnerUid === state.user.uid ? state.profile.emoji : profileOf(winnerUid)?.emoji) || '😎') : '🤝';
+  const oppRematch = g.rematchId && state.games.find(x => x.id === g.rematchId && x.createdBy !== state.user.uid);
+  openModal(`<div style="font-size:64px;line-height:1.1">${emoji}</div><h2>${title}</h2><p>${reason}${r === 'D' ? ` · ${esc(nameOf(opp, g))} te nargue` : ''}</p>
+    <button class="btn" data-act="rematch">${oppRematch ? '🔁 Rejoindre la revanche' : '🔁 Revanche'}</button>
+    <button class="btn green" data-act="analyse">🔍 Analyser la partie</button>
+    <button class="btn ghost" data-act="home">Retour au menu</button>`, {
+    onClick: async (a, b, close) => {
+      close();
+      if (a === 'rematch') {
+        const fresh = await backend.get(gamePath(g.id));
+        if (fresh.rematchId) {
+          const rg = await backend.get(gamePath(fresh.rematchId));
+          if (rg && rg.status === 'invited' && rg.createdBy !== state.user.uid) await acceptGame(rg);
+          location.hash = `#/game/${fresh.rematchId}`;
+        } else { const id = await rematch(fresh); toast('Revanche proposée !'); location.hash = `#/game/${id}`; }
+      }
+      if (a === 'analyse') location.hash = `#/analysis/${g.id}`;
+      if (a === 'home') location.hash = '#/';
+    },
+  }).el.classList.add('endm');
+}

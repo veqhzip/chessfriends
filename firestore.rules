@@ -1,0 +1,37 @@
+rules_version = '2';
+// Règles de sécurité Firestore pour ChessFriends.
+// À coller dans : Console Firebase → Firestore Database → Règles → Publier.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+
+    // Profils : tout le monde (connecté) peut lire les profils, chacun modifie le sien.
+    // Exception : on peut s'ajouter dans la liste « friends » d'un pote (ajout par code ami).
+    match /users/{uid} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.auth.uid == uid;
+      allow update: if signedIn() && (
+        request.auth.uid == uid ||
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['friends']) &&
+         request.resource.data.friends.hasAll(resource.data.friends) &&
+         request.resource.data.friends.size() == resource.data.friends.size() + 1 &&
+         request.auth.uid in request.resource.data.friends)
+      );
+    }
+
+    // Codes amis : lisibles par tous, chacun crée le sien.
+    match /friendCodes/{code} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
+    }
+
+    // Parties : seuls les 2 joueurs peuvent lire et modifier.
+    match /games/{gameId} {
+      allow read: if signedIn() && request.auth.uid in resource.data.players;
+      allow create: if signedIn() && request.auth.uid in request.resource.data.players
+                    && request.resource.data.players.size() == 2;
+      allow update: if signedIn() && request.auth.uid in resource.data.players
+                    && request.resource.data.players == resource.data.players;
+    }
+  }
+}

@@ -1,0 +1,123 @@
+// Échiquier interactif : toucher-toucher ou glisser-déposer.
+import { Chess } from '../lib/chess.js';
+import { settings } from '../state.js';
+
+const FILES = 'abcdefgh';
+
+export class Board {
+  constructor(el, opts = {}) {
+    this.el = el; this.opts = opts;
+    this.orientation = opts.orientation || 'w';
+    this.selected = null; this.drag = null;
+    this.el.classList.add('board');
+    this.el.addEventListener('pointerdown', e => this.onDown(e));
+    window.addEventListener('pointermove', this._mv = e => this.onMove(e));
+    window.addEventListener('pointerup', this._up = e => this.onUp(e));
+  }
+  destroy() { window.removeEventListener('pointermove', this._mv); window.removeEventListener('pointerup', this._up); }
+
+  // state: { fen, lastMove:[from,to], movable:'w'|'b'|null, highlights:{sq:cls}, badges:{sq:{text,color}}, hint:sq }
+  set(state) { this.state = { ...this.state, ...state }; this.selected = null; this.render(); }
+
+  sqAt(clientX, clientY) {
+    const r = this.el.getBoundingClientRect();
+    const x = Math.floor((clientX - r.left) / (r.width / 8)), y = Math.floor((clientY - r.top) / (r.height / 8));
+    if (x < 0 || x > 7 || y < 0 || y > 7) return null;
+    return this.orientation === 'w' ? FILES[x] + (8 - y) : FILES[7 - x] + (y + 1);
+  }
+
+  legalFrom(sq) {
+    const c = new Chess(this.state.fen);
+    return c.moves({ square: sq, verbose: true });
+  }
+  canMove(sq) {
+    const { movable, fen } = this.state;
+    if (!movable) return false;
+    const c = new Chess(fen); const p = c.get(sq);
+    return p && p.color === movable && c.turn() === movable;
+  }
+
+  onDown(e) {
+    const sq = this.sqAt(e.clientX, e.clientY); if (!sq) return;
+    if (this.selected && this.selected !== sq && this.dests?.some(m => m.to === sq)) { this.tryMove(this.selected, sq); return; }
+    if (this.canMove(sq)) {
+      e.preventDefault();
+      this.select(sq);
+      const img = this.el.querySelector(`[data-sq="${sq}"] img`);
+      if (img) this.drag = { sq, img, x0: e.clientX, y0: e.clientY, moved: false };
+    } else { this.selected = null; this.render(); }
+  }
+  onMove(e) {
+    if (!this.drag) return;
+    const dx = e.clientX - this.drag.x0, dy = e.clientY - this.drag.y0;
+    if (Math.abs(dx) + Math.abs(dy) > 6) this.drag.moved = true;
+    if (this.drag.moved) { this.drag.img.style.transform = `translate(${dx}px,${dy}px) scale(1.15)`; this.drag.img.style.zIndex = 20; }
+  }
+  onUp(e) {
+    if (!this.drag) return;
+    const d = this.drag; this.drag = null;
+    if (!d.moved) return;
+    d.img.style.transform = ''; d.img.style.zIndex = '';
+    const to = this.sqAt(e.clientX, e.clientY);
+    if (to && to !== d.sq && this.dests?.some(m => m.to === to)) this.tryMove(d.sq, to);
+  }
+
+  select(sq) { this.selected = sq; this.dests = this.legalFrom(sq); this.render(); }
+
+  async tryMove(from, to) {
+    const mv = this.dests.find(m => m.to === to);
+    let promo = 'q';
+    if (mv && mv.promotion) promo = settings().autoQueen ? 'q' : await this.askPromotion(this.state.movable);
+    this.selected = null; this.dests = null;
+    if (this.opts.onMove) this.opts.onMove(from, to, promo);
+    this.render();
+  }
+
+  askPromotion(color) {
+    return new Promise(res => {
+      const set = settings().pieces;
+      const m = document.createElement('div'); m.className = 'promo';
+      m.innerHTML = '<div class="promo-box"><b>Promotion</b><div>' + ['q', 'r', 'b', 'n'].map(p => `<button data-p="${p}"><img src="pieces/${set}/${color}${p.toUpperCase()}.svg"></button>`).join('') + '</div></div>';
+      m.onclick = e => { const b = e.target.closest('button'); if (b) { m.remove(); res(b.dataset.p); } };
+      document.body.appendChild(m);
+    });
+  }
+
+  render() {
+    const s = settings(); const st = this.state || {};
+    const c = new Chess(st.fen || undefined);
+    const set = s.pieces;
+    const dests = this.selected && s.showMoves ? this.dests || [] : [];
+    let html = '';
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+      const sq = this.orientation === 'w' ? FILES[x] + (8 - y) : FILES[7 - x] + (y + 1);
+      const fi = FILES.indexOf(sq[0]), rk = +sq[1];
+      const light = (fi + rk) % 2 === 0;
+      const cls = ['sq', light ? 'l' : 'd'];
+      if (s.lastMove && st.lastMove && st.lastMove.includes(sq)) cls.push('last');
+      if (this.selected === sq) cls.push('sel');
+      if (st.highlights?.[sq]) cls.push(st.highlights[sq]);
+      const p = c.get(sq);
+      if (p && p.type === 'k' && c.inCheck() && p.color === c.turn()) cls.push('check');
+      const d = dests.find(m => m.to === sq);
+      let inner = p ? `<img draggable="false" src="pieces/${set}/${p.color}${p.type.toUpperCase()}.svg" alt="">` : '';
+      if (d) inner += `<i class="${p ? 'ring' : 'dot'}"></i>`;
+      if (st.badges?.[sq]) inner += `<span class="bdg" style="background:${st.badges[sq].color}">${st.badges[sq].text}</span>`;
+      if (s.coords) {
+        if (x === 0) inner += `<span class="co r">${sq[1]}</span>`;
+        if (y === 7) inner += `<span class="co f">${sq[0]}</span>`;
+      }
+      html += `<div class="${cls.join(' ')}" data-sq="${sq}">${inner}</div>`;
+    }
+    if (st.arrow) html += arrowSvg(st.arrow, this.orientation);
+    this.el.innerHTML = html;
+  }
+}
+
+function arrowSvg([from, to], orient) {
+  const pos = sq => { let x = FILES.indexOf(sq[0]), y = 8 - +sq[1]; if (orient === 'b') { x = 7 - x; y = 7 - y; } return [x + .5, y + .5]; };
+  const [x1, y1] = pos(from), [x2, y2] = pos(to);
+  const a = Math.atan2(y2 - y1, x2 - x1), L = Math.hypot(x2 - x1, y2 - y1) - .3;
+  const ex = x1 + Math.cos(a) * L, ey = y1 + Math.sin(a) * L;
+  return `<svg class="arrow" viewBox="0 0 8 8"><defs><marker id="ah" markerWidth="3" markerHeight="3" refX="1.5" refY="1.5" orient="auto"><path d="M0,0 L3,1.5 L0,3 z" fill="rgba(34,197,94,.9)"/></marker></defs><line x1="${x1}" y1="${y1}" x2="${ex}" y2="${ey}" stroke="rgba(34,197,94,.85)" stroke-width=".18" stroke-linecap="round" marker-end="url(#ah)"/></svg>`;
+}
