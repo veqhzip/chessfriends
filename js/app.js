@@ -62,7 +62,7 @@ function mount(mod, params, tab, sub) {
   nav.hidden = !tab;
   app.classList.toggle('nonav', !tab);
   nav.querySelectorAll('a').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
-  window.scrollTo(0, 0);
+  app.scrollTop = 0;
   cleanup = mod.render(app, params, sub) || null;
 }
 

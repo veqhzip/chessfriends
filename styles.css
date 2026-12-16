@@ -206,7 +206,7 @@ input{font:inherit;-webkit-user-select:text;user-select:text}
 .coach{margin:8px 16px;background:#fff;color:var(--ink);border-radius:18px;padding:11px 13px;display:flex;gap:10px;align-items:flex-start}
 .bot{width:36px;height:36px;border-radius:50%;background:#3b82f6;display:flex;align-items:center;justify-content:center;font-size:19px;flex:none}
 .coach b{font-size:15px}.coach small{display:block;font-size:13px;color:var(--muted);margin-top:2px;line-height:1.35}
-.btns{display:flex;gap:8px;margin:0 16px}
+.btns{display:flex;gap:10px;margin:14px 16px 0}
 .btns button{flex:1;background:var(--card);color:var(--ink);border-radius:14px;padding:11px;text-align:center;font-size:14px;font-weight:800}
 .var{margin:8px 16px;background:var(--card);color:var(--ink);border-radius:18px;padding:9px 13px;font-size:13px}
 .vr{display:flex;align-items:center;gap:8px;padding:5px 0}
@@ -326,3 +326,7 @@ html,body{overflow-x:hidden}
 .nbadge.big-b{position:static;min-width:26px;height:26px;border-radius:13px;font-size:14px;box-shadow:none}
 #nav a{opacity:1;color:rgba(255,255,255,.55)}#nav a i{opacity:.55}#nav a.on{color:var(--yellow)}#nav a.on i{opacity:1}
 .board,.board *{touch-action:none}
+
+/* La page elle-même ne défile jamais (plus d'effet élastique sur iPhone) : seul le contenu défile, et seulement s'il dépasse l'écran. */
+html,body{height:100%;overflow:hidden}
+#app{height:100%;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:none}
