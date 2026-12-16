@@ -8,7 +8,36 @@ export const gamePath = id => `games/${id}`;
 // ---------- Modes Fun ----------
 export const FUN_MODES = [
   { id: 'hidden-queen', name: 'Dame cachée', icon: '👑', desc: 'Chacun choisit en secret un pion qui est en fait une dame. Il joue comme un pion, et tu peux le révéler à tout moment en le jouant comme une dame.' },
+  { id: 'chess960', name: 'Échecs 960', icon: '🔀', desc: 'Les pièces de la dernière rangée sont mélangées au hasard (pareil pour les deux camps). Fini la théorie ! Pas de roque dans cette version.' },
+  { id: 'three-check', name: '3 échecs', icon: '➕', desc: 'Le premier qui met 3 fois le roi adverse en échec gagne. Le mat gagne aussi.' },
+  { id: 'koth', name: 'Roi de la colline', icon: '⛰️', desc: 'Amène ton roi sur une des 4 cases du centre (d4, e4, d5, e5) pour gagner. Le mat gagne aussi.' },
+  { id: 'fog', name: 'Brouillard de guerre', icon: '🌫️', desc: 'Tu ne vois que les cases où tes pièces peuvent aller. Le reste de l\'échiquier est caché.' },
 ];
+export const HILL = ['d4', 'e4', 'd5', 'e5'];
+
+// Nombre d'échecs donnés par chaque camp (mode 3 échecs).
+export function checksGiven(moves) {
+  const n = { w: 0, b: 0 };
+  (moves || []).forEach((m, i) => { const t = moveText(m); if (t.includes('+') || t.includes('#')) n[i % 2 === 0 ? 'w' : 'b']++; });
+  return n;
+}
+// Victoires propres aux modes Fun (en plus du mat).
+function modeWin(g, moves, c, color) {
+  if (g.mode === 'three-check' && checksGiven(moves)[color] >= 3) return { winner: color, reason: '3 échecs' };
+  if (g.mode === 'koth') { const k = kingSq(c, color); if (HILL.includes(k)) return { winner: color, reason: 'roi au centre' }; }
+  return null;
+}
+
+// Position de départ des échecs 960 (fous de couleurs opposées, roi entre les tours).
+export function random960() {
+  const r = Array(8).fill(null); const free = () => r.map((x, i) => (x ? -1 : i)).filter(i => i >= 0);
+  const pick = a => a[Math.floor(Math.random() * a.length)];
+  r[pick([0, 2, 4, 6])] = 'b'; r[pick([1, 3, 5, 7])] = 'b';
+  r[pick(free())] = 'q'; r[pick(free())] = 'n'; r[pick(free())] = 'n';
+  const [a, b, c] = free(); r[a] = 'r'; r[b] = 'k'; r[c] = 'r';
+  const back = r.join('');
+  return `${back}/pppppppp/8/8/8/8/PPPPPPPP/${back.toUpperCase()} w - - 0 1`;
+}
 export const FUN_BY_ID = Object.fromEntries(FUN_MODES.map(m => [m.id, m]));
 export const isFun = g => !!g?.mode;
 
@@ -74,7 +103,11 @@ export async function createGame(oppUid, tcId, { rematchOf = null, whiteUid = nu
     pause: null, resumeAt: null, drawOffer: null, undoReq: null, result: null,
     createdAt: now(), startedAt: null, finishedAt: null, lastMoveAt: null, analysis: null, rematchOf, rematchId: null,
   };
-  if (mode) { game.mode = mode; if (mode === 'hidden-queen') game.hq = { w: null, b: null }; }
+  if (mode) {
+    game.mode = mode;
+    if (mode === 'hidden-queen') game.hq = { w: null, b: null };
+    if (mode === 'chess960') { game.startFen = random960(); game.fen = game.startFen; }
+  }
   return backend.add('games', game);
 }
 
@@ -130,7 +163,7 @@ function funEnd(c, hq) {
 
 // Calcule le coup (normal ou dame cachée) sans l'envoyer. Renvoie { token, san, c, end } ou null.
 export function prepareMove(g, from, to, promotion = 'q') {
-  const rep = g.mode ? replayGame(g.moves, g.hq) : { c: chessFromMoves(g.moves), hq: {} };
+  const rep = g.mode ? replayGame(g.moves, g.hq, g.startFen) : { c: chessFromMoves(g.moves, g.startFen), hq: {} };
   const c = rep.c; const col = c.turn();
   try { const mv = c.move({ from, to, promotion }); return { token: mv.san, san: mv.san, c, color: col }; } catch {}
   if (g.mode !== 'hidden-queen' || from !== rep.hq[col]) return null;
@@ -152,7 +185,8 @@ export async function makeMove(g, from, to, promotion = 'q') {
     patch[`clocks.${color}`] = g.tc.perMove ? g.tc.base : left + (g.tc.inc || 0); // partie longue : le temps repart à chaque coup ; sinon ajout par coup
   }
   patch.turnStart = t;
-  const end = pm.king ? { winner: color, reason: 'roi capturé' } : g.mode ? funEnd(c, replayGame(moves, g.hq).hq) : endInfo(c);
+  let end = pm.king ? { winner: color, reason: 'roi capturé' } : g.mode === 'hidden-queen' ? funEnd(c, replayGame(moves, g.hq, g.startFen).hq) : endInfo(c);
+  if (!end) end = modeWin(g, moves, c, color);
   if (end) Object.assign(patch, { status: 'finished', result: end, finishedAt: t, turnStart: null });
   await backend.update(gamePath(g.id), patch);
   return pm;
@@ -194,7 +228,7 @@ export async function answerUndo(g, yes) {
   const moves = [...g.moves];
   const lastMover = moves.length % 2 === 1 ? 'w' : 'b';
   moves.splice(-(lastMover === reqColor ? 1 : 2));
-  const patch = { moves, fen: chessFromMoves(moves).fen(), undoReq: null, drawOffer: null, turnStart: now() };
+  const patch = { moves, fen: chessFromMoves(moves, g.startFen).fen(), undoReq: null, drawOffer: null, turnStart: now() };
   // On garde les temps restants tels quels, on fige seulement le temps du joueur qui jouait.
   if (g.tc.base) { const tc = turnOf(g); patch[`clocks.${tc}`] = remaining(g, tc); }
   await backend.update(gamePath(g.id), patch);

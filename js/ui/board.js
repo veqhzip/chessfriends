@@ -113,6 +113,8 @@ export class Board {
       if (st.highlights?.[sq]) cls.push(st.highlights[sq]);
       if (st.premove && (st.premove.from === sq || st.premove.to === sq)) cls.push('pre');
       let p = c.get(sq);
+      const fogged = st.fog && !st.fog.includes(sq);
+      if (fogged) { cls.push('fog'); p = null; }
       if (st.premove && st.premove.from === sq) p = null; // la pièce « part » déjà visuellement
       if (st.premove && st.premove.to === sq) p = c.get(st.premove.from) || p;
       if (p && p.type === 'k' && c.inCheck() && p.color === c.turn()) cls.push('check');

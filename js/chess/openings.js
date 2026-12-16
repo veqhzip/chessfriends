@@ -1,4 +1,5 @@
-import { frSan } from '../state.js';
+// Notation française (C, F, T, D, R) — copie locale pour que ce fichier reste sans dépendance.
+const frSan = san => san.replace(/[NBRQK]/g, c => ({ N: 'C', B: 'F', R: 'T', Q: 'D', K: 'R' })[c]);
 // Ouvertures à réviser. Chaque variante est une suite complète de coups (notation anglaise SAN,
 // utilisée par le moteur) depuis la position de départ. L'appli fait jouer le bot pour la couleur
 // adverse et demande au joueur de trouver ses coups.

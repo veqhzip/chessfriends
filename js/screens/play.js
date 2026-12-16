@@ -1,10 +1,11 @@
 import { backend } from '../backend/index.js';
 import { state, esc, avatar, nameOf, profileOf, fmtClock, settings, TC_ICON, frSan, toast } from '../state.js';
 import {
-  gamePath, chessFromMoves, makeMove, prepareMove, replayGame, revealMoves, needsPick, pickHidden, moveText, FUN_BY_ID, colorOf, opponentOf, turnOf, remaining, safeClaimTimeout, resign,
+  gamePath, chessFromMoves, makeMove, prepareMove, replayGame, revealMoves, needsPick, pickHidden, moveText, FUN_BY_ID, checksGiven, HILL, colorOf, opponentOf, turnOf, remaining, safeClaimTimeout, resign,
   offerDraw, answerDraw, requestUndo, answerUndo, pauseGame, setReady, rematch, acceptGame, declineGame, resultFor,
 } from '../chess/game.js';
 import { Board } from '../ui/board.js';
+import { Chess } from '../lib/chess.js';
 import { play, buzz, moveSound } from '../ui/sounds.js';
 import { openModal, confirmBox } from '../ui/modal.js';
 import { reviewHtml } from '../ui/review.js';
@@ -106,6 +107,15 @@ function showReact(r) {
   setTimeout(() => b.remove(), 2600);
 }
 
+// Cases visibles en brouillard de guerre : nos pièces + toutes les cases où elles peuvent aller.
+function visibleSquares(c, col) {
+  const f = c.fen().split(' '); f[1] = col; f[3] = '-';
+  let ms = []; try { ms = new Chess(f.join(' ')).moves({ verbose: true }); } catch {}
+  const vis = new Set(ms.map(m => m.to));
+  for (const row of c.board()) for (const p of row) if (p && p.color === col) vis.add(p.square);
+  return [...vis];
+}
+
 // Revoir les coups précédents pendant la partie (null = position en direct).
 function browse(d) {
   if (!g || g.pause) return;
@@ -120,7 +130,7 @@ function browse(d) {
 // Choix du pion dame cachée.
 async function onTap(sq) {
   if (!needsPick(g) || g.hq?.[myColor]) return;
-  const p = chessFromMoves(g.moves).get(sq);
+  const p = chessFromMoves(g.moves, g.startFen).get(sq);
   if (!p || p.type !== 'p' || p.color !== myColor) { toast('Touche un de tes pions'); return; }
   if (await confirmBox(`Le pion ${sq} sera ta dame cachée ?`, 'Il joue comme un pion. À tout moment, tu pourras le jouer comme une dame : il sera alors révélé. Ton choix ne pourra plus changer.', 'Valider', 'Changer')) await pickHidden(g, sq);
 }
@@ -142,7 +152,7 @@ function showSending(on) {
 async function tryPremove() {
   if (!premove || !canPlay()) return;
   const pm = premove; premove = null;
-  const c = chessFromMoves(g.moves);
+  const c = chessFromMoves(g.moves, g.startFen);
   let mv; try { mv = c.move({ from: pm.from, to: pm.to, promotion: pm.promo || 'q' }); } catch { drawStatic(); return; }
   moveSound(mv.san);
   board.set({ fen: c.fen(), lastMove: [pm.from, pm.to], movable: null, premove: null });
@@ -152,7 +162,7 @@ async function tryPremove() {
 
 // Annonces du mode Dame cachée pour le dernier coup.
 function funToasts(ply) {
-  const ev = replayGame(g.moves, g.hq).events.filter(e => e.ply === ply);
+  const ev = replayGame(g.moves, g.hq, g.startFen).events.filter(e => e.ply === ply);
   for (const e of ev) {
     const mine = e.color === myColor;
     if (e.type === 'reveal' && !mine) toast(`👑 Dame cachée révélée : c'était le pion ${e.sq} !`);
@@ -167,8 +177,8 @@ function canPlay() {
 function captured(color) {
   // Pièces de la couleur `color` qui ont été prises.
   const start = { p: 8, n: 2, b: 2, r: 2, q: 1 };
-  if (g.mode) { const rv = replayGame(g.moves, g.hq).events.filter(e => e.type === 'reveal' && e.color === color).length; start.p -= rv; start.q += rv; }
-  const c = chessFromMoves(g.moves); const count = { p: 0, n: 0, b: 0, r: 0, q: 0 };
+  if (g.mode) { const rv = replayGame(g.moves, g.hq, g.startFen).events.filter(e => e.type === 'reveal' && e.color === color).length; start.p -= rv; start.q += rv; }
+  const c = chessFromMoves(g.moves, g.startFen); const count = { p: 0, n: 0, b: 0, r: 0, q: 0 };
   for (const row of c.board()) for (const sq of row) if (sq && sq.color === color && sq.type !== 'k') count[sq.type]++;
   const set = settings().pieces; let html = ''; let val = 0;
   const V = { p: 1, n: 3, b: 3, r: 5, q: 9 };
@@ -181,7 +191,8 @@ function playerRow(uid, color, isMe) {
   const capt = captured(color === 'w' ? 'b' : 'w'); const theirs = captured(color);
   const adv = capt.val - theirs.val;
   const colName = color === 'w' ? 'Blancs' : 'Noirs';
-  return `${avatar(p || { pseudo: nameOf(uid, g) }, 40)}<div class="t"><b>${esc(nameOf(uid, g))}</b><small>${colName} ${capt.html || ''} ${adv > 0 ? `<b style="display:inline;font-size:12px">+${adv}</b>` : ''}</small></div><div class="clock" data-clock="${color}"></div>`;
+  const chk = g.mode === 'three-check' ? ` <span class="chk">${'➕'.repeat(Math.min(3, checksGiven(g.moves)[color]))}${'·'.repeat(3 - Math.min(3, checksGiven(g.moves)[color]))}</span>` : '';
+  return `${avatar(p || { pseudo: nameOf(uid, g) }, 40)}<div class="t"><b>${esc(nameOf(uid, g))}${chk}</b><small>${colName} ${capt.html || ''} ${adv > 0 ? `<b style="display:inline;font-size:12px">+${adv}</b>` : ''}</small></div><div class="clock" data-clock="${color}"></div>`;
 }
 
 function drawStatic() {
@@ -193,7 +204,7 @@ function drawStatic() {
   root.querySelector('#me').innerHTML = playerRow(state.user.uid, myColor, true);
   if (viewPly != null && (viewPly >= g.moves.length || g.pause)) viewPly = null;
   const reviewing = viewPly != null;
-  const rep = replayGame(reviewing ? g.moves.slice(0, viewPly) : g.moves, g.hq); const c = rep.c;
+  const rep = replayGame(reviewing ? g.moves.slice(0, viewPly) : g.moves, g.hq, g.startFen); const c = rep.c;
   root.querySelector('#bw').classList.toggle('blur', !!g.pause);
   root.querySelector('#bw').classList.toggle('review', reviewing);
   const picking = needsPick(g) && colorOf(g) && !g.hq?.[myColor];
@@ -202,14 +213,18 @@ function drawStatic() {
   const myHq = g.mode === 'hidden-queen' ? (needsPick(g) ? g.hq?.[myColor] : rep.hq[myColor]) : null;
   const badges = {}; if (myHq) badges[myHq] = { text: '👑', color: '#f5b301' };
   const extra = canPlay() && myHq && !reviewing ? revealMoves(c, myHq, myColor) : null;
-  if (reviewing) board.set({ fen: c.fen(), lastMove: rep.last, movable: null, premovable: null, premove: null, badges, extraMoves: null, pickMode: false });
-  else board.set({ fen: c.fen(), lastMove: rep.last, movable: canPlay() ? myColor : null, premovable: canPre ? myColor : null, premove: canPre ? premove : null, badges, extraMoves: extra, pickMode: picking });
+  // Brouillard de guerre : on ne voit que les cases que nos pièces atteignent (tout est révélé à la fin).
+  const fog = g.mode === 'fog' && g.status === 'active' && colorOf(g) ? visibleSquares(c, myColor) : null;
+  const hl = g.mode === 'koth' ? Object.fromEntries(HILL.map(q => [q, 'hill'])) : {};
+  const lastVis = rep.last && (!fog || fog.includes(rep.last[1])) ? rep.last : null;
+  if (reviewing) board.set({ fog, highlights: hl, fen: c.fen(), lastMove: lastVis, movable: null, premovable: null, premove: null, badges, extraMoves: null, pickMode: false });
+  else board.set({ fog, highlights: hl, fen: c.fen(), lastMove: lastVis, movable: canPlay() ? myColor : null, premovable: canPre ? myColor : null, premove: canPre ? premove : null, badges, extraMoves: extra, pickMode: picking });
 
   // Liste des coups.
   // Coups blancs sur fond blanc, coups noirs sur fond noir ; le coup affiché est entouré.
   const shown = reviewing ? viewPly : g.moves.length;
   let ml = '';
-  g.moves.forEach((m, i) => { if (i % 2 === 0) ml += `<span class="n">${i / 2 + 1}.</span>`; const t = frSan(moveText(m)) + (m.includes(':') ? '👑' : ''); ml += `<span class="mvw ${i % 2 === 0 ? 'w' : 'b'}${i === shown - 1 ? ' cur' : ''}" data-v="${i + 1}">${t}</span>`; });
+  g.moves.forEach((m, i) => { if (i % 2 === 0) ml += `<span class="n">${i / 2 + 1}.</span>`; const hidden = g.mode === 'fog' && g.status === 'active' && (i % 2 === 0 ? 'w' : 'b') !== myColor; const t = hidden ? '?' : frSan(moveText(m)) + (m.includes(':') ? '👑' : ''); ml += `<span class="mvw ${i % 2 === 0 ? 'w' : 'b'}${i === shown - 1 ? ' cur' : ''}" data-v="${i + 1}">${t}</span>`; });
   const mEl = root.querySelector('#moves'); mEl.innerHTML = ml || '<span style="opacity:.6">Les blancs commencent</span>';
   mEl.querySelectorAll('[data-v]').forEach(x => x.onclick = () => { if (g.pause) return; const v = +x.dataset.v; viewPly = v >= g.moves.length ? null : v; drawStatic(); });
   const curEl = mEl.querySelector('.cur'); if (curEl && reviewing) curEl.scrollIntoView({ block: 'nearest', inline: 'center' }); else mEl.scrollLeft = mEl.scrollWidth;
@@ -322,7 +337,7 @@ function updateReview() {
 function showEnd() {
   const r = resultFor(g); const opp = opponentOf(g);
   const title = r === 'V' ? 'Victoire !' : r === 'D' ? 'Défaite' : 'Partie nulle';
-  const reason = { 'roi capturé': 'roi capturé par la dame cachée 👑', mat: 'par échec et mat', abandon: 'par abandon', 'temps écoulé': 'au temps', pat: 'par pat', 'matériel insuffisant': 'matériel insuffisant', 'répétition': 'par répétition', 'règle des 50 coups': 'règle des 50 coups', 'nulle acceptée': 'nulle acceptée' }[g.result.reason] || g.result.reason;
+  const reason = { '3 échecs': 'par 3 échecs ➕', 'roi au centre': 'roi au centre ⛰️', 'roi capturé': 'roi capturé par la dame cachée 👑', mat: 'par échec et mat', abandon: 'par abandon', 'temps écoulé': 'au temps', pat: 'par pat', 'matériel insuffisant': 'matériel insuffisant', 'répétition': 'par répétition', 'règle des 50 coups': 'règle des 50 coups', 'nulle acceptée': 'nulle acceptée' }[g.result.reason] || g.result.reason;
   const winnerUid = r === 'V' ? state.user.uid : r === 'D' ? opp : null;
   const emoji = winnerUid ? (g.emojis?.[winnerUid] || (winnerUid === state.user.uid ? state.profile.emoji : profileOf(winnerUid)?.emoji) || '😎') : '🤝';
   const oppRematch = g.rematchId && state.games.find(x => x.id === g.rematchId && x.createdBy !== state.user.uid);
