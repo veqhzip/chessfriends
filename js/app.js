@@ -11,6 +11,7 @@ import * as analysis from './screens/analysis.js';
 import * as openings from './screens/openings.js';
 import * as bot from './screens/bot.js';
 import * as puzzles from './screens/puzzles.js';
+import { puzzlesToDo } from './screens/puzzles.js';
 import { rateGames } from './chess/elo.js';
 import { applyCustomLines } from './chess/openings.js';
 import * as trainer from './screens/trainer.js';
@@ -67,6 +68,16 @@ function mount(mod, params, tab, sub) {
 
 // Les écrans se redessinent quand les données changent (s'ils le demandent).
 state.listeners.add(() => { if (current?.mod.onData) current.mod.onData(); });
+
+// Pastille rouge sur l'onglet Stats : nombre d'exercices à faire (comme une notification).
+function updateBadges() {
+  const a = document.querySelector('#nav [data-tab="stats"]'); if (!a) return;
+  let n = 0; try { n = state.user && state.profile ? puzzlesToDo() : 0; } catch {}
+  let b = a.querySelector('.nbadge');
+  if (n) { if (!b) { b = document.createElement('span'); b.className = 'nbadge'; a.appendChild(b); } b.textContent = n > 9 ? '9+' : n; }
+  else b?.remove();
+}
+state.listeners.add(updateBadges);
 
 function loginScreen(err = '') {
   nav.hidden = true; app.classList.add('nonav');

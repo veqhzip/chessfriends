@@ -9,6 +9,7 @@ import { Board } from '../ui/board.js';
 import { play, moveSound } from '../ui/sounds.js';
 
 let root, board, list, cur, stateP, tries;
+const MISSED = { short: 'Gain raté', sym: '💰', color: '#8b5cf6' };
 
 // Toutes les erreurs et gaffes de tes parties analysées (contre tes potes et contre l'ordi).
 export function myPuzzles() {
@@ -17,7 +18,13 @@ export function myPuzzles() {
     const a = g.analysis; if (g.status !== 'finished' || g.mode || !a || a.v !== ANALYSIS_VERSION) continue;
     const col = colorOf(g); if (!col) continue;
     a.classes.forEach((cls, i) => {
-      if ((i % 2 === 0 ? 'w' : 'b') !== col || !['mistake', 'blunder'].includes(cls) || !a.evals[i]?.best) return;
+      if ((i % 2 === 0 ? 'w' : 'b') !== col || !a.evals[i]?.best || !a.evals[i + 1]) return;
+      // Seulement les moments qui comptent : une grosse erreur, ou un gros gain raté.
+      const before = winFor(a.evals[i], col), after = winFor(a.evals[i + 1], col), loss = before - after;
+      const bigError = loss >= 20 && before >= 15;      // on perdait beaucoup (pas déjà perdu)
+      const missedWin = before >= 75 && loss >= 15 && after < 85; // on pouvait gagner gros et on l'a laissé passer
+      if (!bigError && !missedWin) return;
+      cls = missedWin && !bigError ? 'missed' : cls;
       out.push({ key: `${g.id}_${i}`, g, i, cls, best: a.evals[i].best, played: g.moves[i], fen: chessFromMoves(g.moves.slice(0, i), g.startFen).fen(), evalBefore: a.evals[i] });
     });
   }
@@ -42,7 +49,7 @@ function listScreen() {
   <div class="box"><div class="big3"><div><b>${list.length}</b><span>Positions</span></div><div><b style="color:var(--green)">${ok}</b><span>Réussies</span></div><div><b style="color:var(--yellow)">${list.length - ok}</b><span>À faire</span></div></div>
     <div class="stk"><i style="width:${100 * ok / list.length}%;background:var(--green)"></i></div></div>
   <button class="btn" id="go" style="margin:4px 16px 12px;width:calc(100% - 32px)" ${list.length - ok ? '' : 'disabled'}>${list.length - ok ? '▶ Commencer' : 'Tout est réussi 🎉'}</button>
-  ${list.map((p, k) => { const K = CLASSES[p.cls]; const st = status(p.key);
+  ${list.map((p, k) => { const K = CLASSES[p.cls] || MISSED; const st = status(p.key);
     return `<button class="card" data-k="${k}" style="width:calc(100% - 32px);text-align:left"><div class="ico" style="width:36px;height:36px;background:${K.color};font-size:14px">${K.sym}</div>
       <div class="t"><b>${moveLabel(p.i, p.played)} · ${K.short}</b><small>vs ${esc(nameOf(opponentOf(p.g), p.g))}</small></div>${st === 'ok' ? '<span style="color:var(--green);font-weight:900">✓</span>' : st === 'fail' ? '<span class="warn">à revoir</span>' : ''}</button>`; }).join('')}`
   : `<div class="empty" style="margin-top:30px">Aucune erreur trouvée pour l'instant.<br>Joue des parties : chaque erreur ou gaffe deviendra un exercice ici.</div>`}`;
@@ -67,7 +74,7 @@ function solveScreen() {
   root.querySelector('#next').onclick = () => { cur = list.findIndex((x, k) => k > cur && status(x.key) !== 'ok'); if (cur < 0) cur = list.findIndex(x => status(x.key) !== 'ok'); if (cur < 0) location.hash = '#/puzzles'; else solveScreen(); };
   const c = new Chess(p.fen);
   board.set({ fen: p.fen, movable: col, lastMove: null, highlights: {}, arrow: null });
-  msg(`À toi : trouve mieux que ${frSan(p.played)}`, `Dans cette position, tu avais joué <b>${moveLabel(p.i, p.played)}</b> (${CLASSES[p.cls].short.toLowerCase()}). Les ${c.turn() === 'w' ? 'Blancs' : 'Noirs'} jouent.`);
+  msg(`À toi : trouve mieux que ${frSan(p.played)}`, `Dans cette position, tu avais joué <b>${moveLabel(p.i, p.played)}</b> (${(CLASSES[p.cls] || MISSED).short.toLowerCase()}). Les ${c.turn() === 'w' ? 'Blancs' : 'Noirs'} jouent.`);
 }
 
 function msg(t, s) { root.querySelector('#coach').innerHTML = `<div class="bot">🧩</div><div style="flex:1"><b>${t}</b><small>${s}</small></div>`; }

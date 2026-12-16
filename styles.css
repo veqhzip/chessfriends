@@ -311,3 +311,14 @@ input{font:inherit;-webkit-user-select:text;user-select:text}
 .sq.fog::after{content:'';position:absolute;inset:0;background:radial-gradient(circle at 30% 30%,rgba(255,255,255,.08),transparent 60%)}
 .sq.hill{box-shadow:inset 0 0 0 3px rgba(250,204,21,.85)}
 .chk{font-size:12px;margin-left:6px;letter-spacing:1px}
+
+/* Fond continu jusqu'en bas de l'écran (plus de bande sombre sous le contenu) */
+html{background:var(--nav)}
+body{background:var(--bg);background-attachment:fixed;min-height:100vh;min-height:100dvh}
+#app{min-height:100vh;min-height:100dvh;background:transparent}
+
+/* Pastille de notification */
+#nav a{position:relative}
+.nbadge{position:absolute;top:-4px;left:calc(50% + 6px);min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:#ef4444;color:#fff;font-size:11px;font-weight:900;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px var(--nav);line-height:1}
+.nbadge.big-b{position:static;min-width:26px;height:26px;border-radius:13px;font-size:14px;box-shadow:none}
+#nav a{opacity:1;color:rgba(255,255,255,.55)}#nav a i{opacity:.55}#nav a.on{color:var(--yellow)}#nav a.on i{opacity:1}
