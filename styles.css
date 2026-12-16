@@ -292,3 +292,10 @@ input{font:inherit;-webkit-user-select:text;user-select:text}
 .lvl.on{border-color:var(--yellow);background:#fffbe6}
 .lvl-name{margin-top:10px;font-weight:900;font-size:16px;color:var(--ink)}.lvl-name span{font-weight:600;color:var(--muted);font-size:13px}
 .cols{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:6px}.cols .opt{margin:0;justify-content:center;padding:10px 4px;font-size:13px}
+
+/* Classement */
+.rank{display:flex;align-items:center;gap:10px;padding:6px 4px;border-radius:12px;font-size:14px;color:var(--ink)}
+.rank.me{background:#fffbe6}
+.rank .m{width:26px;text-align:center;font-weight:900}
+.rank .nm{flex:1;font-weight:800}
+.rank b{font-size:17px}

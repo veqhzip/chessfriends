@@ -10,6 +10,8 @@ import * as games from './screens/games.js';
 import * as analysis from './screens/analysis.js';
 import * as openings from './screens/openings.js';
 import * as bot from './screens/bot.js';
+import * as puzzles from './screens/puzzles.js';
+import { rateGames } from './chess/elo.js';
 import * as trainer from './screens/trainer.js';
 import * as stats from './screens/stats.js';
 import * as settingsScreen from './screens/settings.js';
@@ -28,6 +30,8 @@ const ROUTES = [
   [/^\/review$/, trainer, 'openings', 'review'],
   [/^\/train\/([^/]+)(?:\/([^/]+))?$/, trainer, 'openings'],
   [/^\/stats$/, stats, 'stats'],
+  [/^\/puzzles$/, puzzles, 'stats'],
+  [/^\/puzzles\/solve$/, puzzles, null, 'solve'],
   [/^\/duel\/(.+)$/, stats, 'stats', 'duel'],
   [/^\/brilliants$/, stats, 'stats', 'brilliants'],
   [/^\/brilliant\/([^/]+)\/(\d+)$/, stats, 'stats', 'brilliant'],
@@ -101,12 +105,12 @@ async function start() {
     let first = true;
     unsubs.push(backend.watch(`users/${user.uid}`, p => {
       if (!p) return;
-      state.profile = p; applyTheme(); watchFriends();
+      state.profile = p; applyTheme(); watchFriends(); rateGames();
       if (first) { first = false; route(); } else emit();
     }));
     unsubs.push(backend.watchQuery('games', 'players', 'array-contains', user.uid, list => {
       state.games = list; watchFriends(); emit();
-      maybeAnalyzeInBackground();
+      maybeAnalyzeInBackground(); rateGames();
     }));
   });
 }

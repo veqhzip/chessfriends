@@ -2,6 +2,8 @@ import { state, esc, avatar, profileOf, nameOf, TC_ICON, TC_NAME, fmtDate, frSan
 import { duelStats, finishedGames, opponentOf, colorOf, streakText, chessFromMoves } from '../chess/game.js';
 import { brilliantSteps } from '../chess/explain.js';
 import { accOf } from '../chess/analysis.js';
+import { eloOf } from '../chess/elo.js';
+import { puzzlesToDo, myPuzzles } from './puzzles.js';
 import { Board } from '../ui/board.js';
 import { moveSound } from '../ui/sounds.js';
 import { Chess } from '../lib/chess.js';
@@ -46,8 +48,17 @@ function drawStats() {
   const accAvg = accs.length ? Math.round(accs.reduce((a, b) => a + b, 0) / accs.length) : null;
   const opps = [...new Set([...(state.profile.friends || []), ...finishedGames().map(g => opponentOf(g))])];
   const br = myBrilliants();
+  // Classement du groupe (toi + tes potes), par Elo.
+  const group = [state.profile, ...(state.profile.friends || []).map(u => profileOf(u)).filter(Boolean)].filter((p, i, a) => a.findIndex(x => x.uid === p.uid) === i);
+  group.sort((a, b) => eloOf(b) - eloOf(a));
+  const medal = i => ['🥇', '🥈', '🥉'][i] || `${i + 1}.`;
+  const nbPuz = myPuzzles().length, todo = puzzlesToDo();
   root.innerHTML = `
   <div class="top"><h1>Mes stats</h1>${avatar(state.profile, 44)}</div>
+  <div class="box"><h4>🏆 Classement du groupe</h4>
+    ${group.map((p, i) => `<div class="rank${p.uid === state.user.uid ? ' me' : ''}"><span class="m">${medal(i)}</span>${avatar(p, 30)}<span class="nm">${esc(p.pseudo || '…')}</span><b>${eloOf(p)}</b></div>`).join('')}
+    <div class="leg" style="margin-top:6px"><span>Elo · tout le monde démarre à 1200</span><span>Parties entre potes</span></div></div>
+  <button class="big alt" id="puz" style="margin-top:0;margin-bottom:12px"><div class="ic">🧩</div><div><b>Exercices</b><small>${nbPuz ? `${todo} à faire · tirés de tes erreurs` : 'Tes erreurs deviendront des exercices'}</small></div></button>
   <div class="box"><h4>Toutes tes parties · ${s.total}</h4>
     <div class="big3"><div><b style="color:var(--green)">${s.V}</b><span>Victoires</span></div><div><b style="color:var(--grey)">${s.N}</b><span>Nulles</span></div><div><b style="color:var(--red)">${s.D}</b><span>Défaites</span></div></div>
     ${stk(s.V, s.N, s.D)}<div class="leg"><span>${s.total ? Math.round(100 * s.V / s.total) : 0} % de victoires</span><span>Précision moy. <b>${accAvg != null ? accAvg + ' %' : '—'}</b></span></div></div>
@@ -60,6 +71,7 @@ function drawStats() {
     <div><b style="font-size:${favOpening().length > 10 ? 13 : 17}px">${esc(favOpening())}</b>Ouverture fétiche</div></div></div>`;
   root.querySelectorAll('[data-duel]').forEach(b => b.onclick = () => location.hash = `#/duel/${b.dataset.duel}`);
   root.querySelector('#br').onclick = () => location.hash = '#/brilliants';
+  root.querySelector('#puz').onclick = () => location.hash = '#/puzzles';
 }
 
 function drawDuel(uid) {
