@@ -1,4 +1,4 @@
-export const APP_VERSION = 28;
+export const APP_VERSION = 29;
 import { backend } from './backend/index.js';
 
 export const DEFAULT_SETTINGS = {

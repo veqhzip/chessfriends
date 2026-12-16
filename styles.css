@@ -331,3 +331,11 @@ html,body{overflow-x:hidden}
 /* La page elle-même ne défile jamais (plus d'effet élastique sur iPhone) : seul le contenu défile, et seulement s'il dépasse l'écran. */
 html,body{height:100%;overflow:hidden}
 #app{height:100%;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:none}
+
+/* v29 : on remplit tout l'écran de l'iPhone, y compris la zone du bas (--gap mesuré au démarrage) */
+:root{--gap:0px}
+body::before{bottom:auto;height:calc(100% + var(--gap))}
+#app{position:fixed;top:0;left:0;right:0;height:calc(100% + var(--gap));margin:0 auto}
+#nav{bottom:calc(max(10px, calc(var(--safe-b) - 12px)) - var(--gap))}
+.modal,.promo,.countdown{bottom:calc(0px - var(--gap))}
+.toast{bottom:calc(100px + var(--safe-b) - var(--gap))}
