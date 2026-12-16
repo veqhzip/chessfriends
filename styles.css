@@ -313,7 +313,8 @@ input{font:inherit;-webkit-user-select:text;user-select:text}
 .chk{font-size:12px;margin-left:6px;letter-spacing:1px}
 
 /* Fond continu jusqu'en bas de l'écran (plus de bande sombre sous le contenu) */
-html{background:var(--nav)}
+/* Sous le contenu (zone que l'iPhone laisse parfois en bas de l'écran), on met la couleur de fin du dégradé : aucune bande visible. */
+html{background:var(--bg-end,#0b0f1a)}
 /* Le dégradé est peint sur un calque fixe qui couvre tout l'écran (l'iPhone ignore « background-attachment: fixed »). */
 body{background:transparent;min-height:100vh;min-height:100dvh}
 body::before{content:'';position:fixed;top:0;left:0;right:0;bottom:0;height:100lvh;background:var(--bg);z-index:-1;pointer-events:none}
