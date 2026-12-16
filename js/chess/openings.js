@@ -52,8 +52,21 @@ export const OPENINGS = [
       { id: 'ali-ff5', name: 'Alien Gambit, 7…Ff5', line: 'e4 c6 d4 d5 Nc3 dxe4 Nxe4 Nf6 Ng5 h6 Nxf7 Kxf7 Nf3 Bf5 Ne5+ Kg8 Bc4+ e6 g4 Be4 Bxe6+ Kh7 f3 Qe7 Bb3 Nbd7 fxe4' },
       { id: 'ali-e6', name: 'Alien Gambit, 7…e6', line: 'e4 c6 d4 d5 Nc3 dxe4 Nxe4 Nf6 Ng5 h6 Nxf7 Kxf7 Nf3 e6 Bd3 c5 Ne5+ Kg8 Bg6 Bd6 Nf7 Qe7 dxc5 Bxc5 Ne5' },
       { id: 'ali-c5', name: 'Alien Gambit, 7…c5', line: 'e4 c6 d4 d5 Nc3 dxe4 Nxe4 Nf6 Ng5 h6 Nxf7 Kxf7 Nf3 c5 Bc4+ e6 Ne5+ Kg8 Be3 Nc6 Nxc6 bxc6 O-O' },
+      { id: 'ali-e6-fd6', name: 'Alien Gambit, 7…e6 8…Fd6', line: 'e4 c6 d4 d5 Nc3 dxe4 Nxe4 Nf6 Ng5 h6 Nxf7 Kxf7 Nf3 e6 Bd3 Bd6 O-O Nbd7 Re1 c5 Ne5+ Nxe5 dxe5' },
+      { id: 'ali-cd7-mat', name: 'Alien Gambit, 7…Cbd7 (mat Fg6#)', line: 'e4 c6 d4 d5 Nc3 dxe4 Nxe4 Nf6 Ng5 h6 Nxf7 Kxf7 Nf3 Nbd7 Bc4+ Ke8 O-O Nb6 Bd3 Bg4 Ne5 Bxd1 Bg6#' },
+      { id: 'ali-ff5-fg6', name: 'Alien Gambit, 7…Ff5 10…Fg6', line: 'e4 c6 d4 d5 Nc3 dxe4 Nxe4 Nf6 Ng5 h6 Nxf7 Kxf7 Nf3 Bf5 Ne5+ Kg8 Bc4+ e6 g4 Bg6 Nxg6' },
       { id: 'ali-refus-ff5', name: 'Gambit évité, 5…Ff5', line: 'e4 c6 d4 d5 Nc3 dxe4 Nxe4 Nf6 Ng5 Bf5 Ne2 e6 Ng3 h6 Nf3 Bg6 Bd3 Bxd3 Qxd3' },
       { id: 'ali-refus-c5', name: 'Gambit évité, 5…c5', line: 'e4 c6 d4 d5 Nc3 dxe4 Nxe4 Nf6 Ng5 c5 Bb5+ Nc6 Ne2 e6 Bxc6+ bxc6 O-O' },
+    ],
+  },
+  {
+    id: 'ecossaise', name: 'Partie écossaise', color: 'w', base: 'e4 e5 Nf3 Nc6 d4',
+    variants: [
+      { id: 'eco-classique', name: 'Classique 4…Fc5', line: 'e4 e5 Nf3 Nc6 d4 exd4 Nxd4 Bc5 Be3 Qf6 c3 Nge7 Bc4 O-O O-O Bb6 Nc2' },
+      { id: 'eco-schmidt', name: 'Schmidt 4…Cf6', line: 'e4 e5 Nf3 Nc6 d4 exd4 Nxd4 Nf6 Nxc6 bxc6 e5 Qe7 Qe2 Nd5 c4 Ba6 b3 g6 f4' },
+      { id: 'eco-steinitz', name: 'Steinitz 4…Dh4', line: 'e4 e5 Nf3 Nc6 d4 exd4 Nxd4 Qh4 Nc3 Bb4 Be2 Qxe4 Nb5 Bxc3+ bxc3 Kd8 O-O' },
+      { id: 'eco-cxd4', name: 'Échange 4…Cxd4', line: 'e4 e5 Nf3 Nc6 d4 exd4 Nxd4 Nxd4 Qxd4 Ne7 Bc4 Ng6 O-O Qf6 Qxf6 gxf6 Nc3 c6 Be3 d6 f4' },
+      { id: 'eco-3d6', name: 'Contre 3…d6', line: 'e4 e5 Nf3 Nc6 d4 d6 Bb5 Bd7 Nc3 Nf6 O-O Be7 Re1 exd4 Nxd4 O-O Bxc6' },
     ],
   },
   // ---------- AVEC LES NOIRS ----------
