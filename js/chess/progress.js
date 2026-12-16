@@ -1,23 +1,35 @@
 // Suivi de progression des ouvertures (stocké dans le profil).
 import { backend } from '../backend/index.js';
 import { state } from '../state.js';
-import { OPENINGS, VARIANT_BY_ID, lineMoves } from './openings.js';
+import { OPENINGS, VARIANT_BY_ID, lineMoves, stagesOf } from './openings.js';
 
 export const prog = id => state.profile.openings?.[id] || null;
-export const isMastered = id => prog(id)?.last === 'ok';
-export const toReview = id => prog(id)?.last === 'fail';
+// Progression par étapes : stages = nombre d'étapes réussies, failStage = étape ratée à revoir.
+// (Compatible avec l'ancien format { last: 'ok' | 'fail' } = étape 1.)
+export const stageCount = id => { const v = VARIANT_BY_ID[id]; return stagesOf(v, v.opening.color).length; };
+export const stagesDone = id => { const p = prog(id); if (!p) return 0; return p.stages ?? (p.last === 'ok' ? 1 : 0); };
+export const failStage = id => { const p = prog(id); if (!p) return null; if ('failStage' in p) return p.failStage; return p.last === 'fail' ? 0 : null; };
+export const isMastered = id => stagesDone(id) >= stageCount(id);
+export const toReview = id => failStage(id) !== null;
 
 export function openingProgress(o) {
   const total = o.variants.length;
   const done = o.variants.filter(v => isMastered(v.id)).length;
   const review = o.variants.filter(v => toReview(v.id)).length;
-  return { total, done, review };
+  const steps = o.variants.reduce((s, v) => s + stageCount(v.id), 0);
+  const stepsDone = o.variants.reduce((s, v) => s + Math.min(stagesDone(v.id), stageCount(v.id)), 0);
+  return { total, done, review, steps, stepsDone };
 }
 export const reviewList = () => OPENINGS.flatMap(o => o.variants.filter(v => toReview(v.id)).map(v => v.id));
 
-export async function record(id, ok) {
-  const p = prog(id) || { ok: 0, fail: 0 };
-  const next = { ok: p.ok + (ok ? 1 : 0), fail: p.fail + (ok ? 0 : 1), last: ok ? 'ok' : 'fail', at: backend.now() };
+export async function record(id, stage, ok) {
+  const p = prog(id) || {};
+  const fs = failStage(id);
+  const next = {
+    ok: (p.ok || 0) + (ok ? 1 : 0), fail: (p.fail || 0) + (ok ? 0 : 1), last: ok ? 'ok' : 'fail', at: backend.now(),
+    stages: ok ? Math.max(stagesDone(id), stage + 1) : stagesDone(id),
+    failStage: ok ? (fs === stage ? null : fs) : stage,
+  };
   state.profile.openings = { ...(state.profile.openings || {}), [id]: next };
   await backend.update(`users/${state.user.uid}`, { [`openings.${id}`]: next });
 }

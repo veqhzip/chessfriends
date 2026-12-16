@@ -1,11 +1,12 @@
-import { frSan, moveLabel } from '../state.js';
+import { moveLabel } from '../state.js';
 import { Chess } from '../lib/chess.js';
-import { OPENING_BY_ID, VARIANT_BY_ID, lineMoves } from '../chess/openings.js';
-import { prog, isMastered, toReview, record, branchRows, reviewList } from '../chess/progress.js';
+import { OPENING_BY_ID, VARIANT_BY_ID, lineMoves, userPlies, stagesOf } from '../chess/openings.js';
+import { prog, isMastered, toReview, failStage, stagesDone, record, branchRows, reviewList } from '../chess/progress.js';
 import { Board } from '../ui/board.js';
 import { play, moveSound } from '../ui/sounds.js';
 
 let root, board, opening, variant, line, ply, errors, shown, timer, reviewQueue, lastVariant, msg, done;
+let stages, stage, startPly, endPly, replaying;
 
 export function render(r, params, sub) {
   root = r; reviewQueue = sub === 'review' ? reviewList() : null;
@@ -14,7 +15,8 @@ export function render(r, params, sub) {
   opening = first ? first.opening : OPENING_BY_ID[params[0]];
   if (!opening) { location.hash = '#/openings'; return; }
   lastVariant = null;
-  startVariant(first ? first.id : params[1]);
+  if (first) startVariant(first.id, failStage(first.id) ?? 0);
+  else startVariant(params[1]);
   return () => { clearTimeout(timer); board && board.destroy(); board = null; };
 }
 
@@ -26,23 +28,55 @@ function pickVariant() {
   return vs[0];
 }
 
-function startVariant(id) {
+// Lance une variante à une étape donnée. Les coups des étapes déjà vues sont rejoués en accéléré.
+function startVariant(id, stageIdx = 0) {
   clearTimeout(timer);
   variant = id ? opening.variants.find(v => v.id === id) : pickVariant();
   lastVariant = variant.id;
-  line = lineMoves(variant.line); ply = 0; errors = 0; shown = false; done = false;
-  msg = { title: 'C\'est parti !', text: opening.color === 'w' ? 'Tu joues les Blancs : trouve le premier coup.' : 'Tu joues les Noirs : le bot commence.' };
-  layout(); step();
+  line = lineMoves(variant.line); errors = 0; shown = false; done = false;
+  stages = stagesOf(variant, opening.color); stage = Math.min(stageIdx, stages.length - 1);
+  const up = userPlies(variant, opening.color); const st = stages[stage];
+  startPly = stage === 0 ? 0 : up[st.from] - 1; // on rejoue jusqu'au coup du bot qui ouvre l'étape
+  endPly = st.to >= up.length ? line.length : up[st.to - 1] + 1;
+  ply = 0;
+  if (stage === 0) msg = { title: 'C\'est parti !', text: opening.color === 'w' ? 'Tu joues les Blancs : trouve le premier coup.' : 'Tu joues les Noirs : le bot commence.' };
+  layout();
+  if (startPly > 0) fastReplay(); else step();
 }
 
-const userTurn = () => (ply % 2 === 0 ? 'w' : 'b') === opening.color;
-const userMovesTotal = () => line.filter((_, i) => (i % 2 === 0 ? 'w' : 'b') === opening.color).length;
-const userMovesDone = () => line.slice(0, ply).filter((_, i) => (i % 2 === 0 ? 'w' : 'b') === opening.color).length;
+function fastReplay() {
+  replaying = true;
+  msg = { title: `Étape ${stage + 1}/${stages.length} 🚀`, text: 'Rappel rapide des coups que tu connais déjà…' };
+  const per = Math.max(90, Math.min(220, 2600 / startPly));
+  const tick = () => {
+    if (!board) return;
+    if (ply >= startPly) { replaying = false; msg = { title: `Étape ${stage + 1}/${stages.length}`, text: 'Nouveaux coups : à toi de jouer !' }; clearTimeout(timer); timer = setTimeout(step, 450); draw(); return; }
+    ply++; draw(); timer = setTimeout(tick, per);
+  };
+  draw(); timer = setTimeout(tick, 500);
+}
+
+const colorAt = i => (i % 2 === 0 ? 'w' : 'b');
+const userTurn = () => colorAt(ply) === opening.color;
+const stageUserTotal = () => stages[stage].to - stages[stage].from;
+const stageUserDone = () => Math.max(0, line.slice(0, ply).filter((_, i) => colorAt(i) === opening.color).length - stages[stage].from);
+
+// Nom affiché : « variante au hasard » tant que le bot n'a pas joué le coup qui identifie la variante.
+function subtitle() {
+  const seen = line.slice(0, ply).join(' ');
+  const matches = opening.variants.filter(v => (lineMoves(v.line).slice(0, ply).join(' ')) === seen);
+  let name = null;
+  const shared = new Set(matches.map(v => v.name.split(',')[0])).size === 1;
+  if (matches.length === 1) name = variant.name;
+  else if (matches.length > 1 && shared && (matches.length < opening.variants.length || stage > 0)) name = variant.name.split(',')[0];
+  const side = `Tu joues les ${opening.color === 'w' ? 'Blancs' : 'Noirs'}`;
+  return name ? `${name} · étape ${stage + 1}/${stages.length}` : stage > 0 ? `${side} · étape ${stage + 1}/${stages.length}` : `${side} · variante au hasard`;
+}
 
 function layout() {
   root.innerHTML = `
   <div class="back"><button onclick="location.hash='#/openings'">‹</button><div><h2>${reviewQueue ? '🔁 Révision · ' : ''}${opening.name}</h2>
-    <small>Tu joues les ${opening.color === 'w' ? 'Blancs' : 'Noirs'} · variante au hasard</small></div></div>
+    <small id="sub"></small></div></div>
   <div class="prec" id="pg"></div>
   <div class="board-wrap"><div id="board"></div></div>
   <div class="coach" id="coach"></div>
@@ -58,10 +92,13 @@ function chessAt(n) { const c = new Chess(); for (const m of line.slice(0, n)) c
 
 function draw(extra = {}) {
   const c = chessAt(ply); const h = c.history({ verbose: true }); const last = h[h.length - 1];
-  board.set({ fen: c.fen(), lastMove: last ? [last.from, last.to] : null, movable: !done && userTurn() ? opening.color : null, highlights: extra.highlights || {}, arrow: extra.arrow || null });
-  root.querySelector('#pg').innerHTML = `<span>${done ? 'Variante terminée' : `Coup ${Math.min(userMovesDone() + 1, userMovesTotal())} sur ${userMovesTotal()}`}</span><span>${errors ? `❌ ${errors} erreur${errors > 1 ? 's' : ''}` : `✓ ${userMovesDone()} bon${userMovesDone() > 1 ? 's' : ''} coup${userMovesDone() > 1 ? 's' : ''}`}</span>`;
-  root.querySelector('#coach').innerHTML = `<div class="bot">${done ? (errors || shown ? '📚' : '🏆') : '🤖'}</div><div style="flex:1"><b>${msg.title}</b><small>${msg.text}</small>${msg.buttons || ''}</div>`;
-  root.querySelector('#btns').style.display = done ? 'none' : '';
+  board.set({ fen: c.fen(), lastMove: last ? [last.from, last.to] : null, movable: !done && !replaying && userTurn() ? opening.color : null, highlights: extra.highlights || {}, arrow: extra.arrow || null });
+  root.querySelector('#sub').textContent = subtitle();
+  root.dataset.ply = ply;
+  const tot = stageUserTotal(), dn = stageUserDone();
+  root.querySelector('#pg').innerHTML = `<span>${done ? `Étape ${stage + 1}/${stages.length} terminée` : replaying ? `Étape ${stage + 1}/${stages.length} · rappel…` : `Étape ${stage + 1}/${stages.length} · coup ${Math.min(dn + 1, tot)} sur ${tot}`}</span><span>${errors ? `❌ ${errors} erreur${errors > 1 ? 's' : ''}` : `✓ ${dn} bon${dn > 1 ? 's' : ''} coup${dn > 1 ? 's' : ''}`}</span>`;
+  root.querySelector('#coach').innerHTML = `<div class="bot">${done ? (errors || shown ? '📚' : '🏆') : replaying ? '⏩' : '🤖'}</div><div style="flex:1"><b>${msg.title}</b><small>${msg.text}</small>${msg.buttons || ''}</div>`;
+  root.querySelector('#btns').style.display = done || replaying ? 'none' : '';
   root.querySelectorAll('#coach [data-a]').forEach(b => b.onclick = () => endAction(b.dataset.a));
   drawTree();
 }
@@ -70,8 +107,9 @@ function drawTree() {
   const rows = branchRows(opening);
   root.querySelector('#tree').innerHTML = `<div style="font-weight:800;margin-bottom:2px">S'il joue… tu joues…</div>` + rows.map(r => {
     const cur = r.ids.includes(variant.id) && ply > r.ply; // le bot a déjà joué ce coup
-    const reachable = line.slice(0, r.ply).join(' ') === r.prefix;
-    const reveal = done || !reachable || ply > r.ply + 1; // on ne dévoile jamais une réponse encore à trouver
+    // Branche encore atteignable dans cette variante (même début, et le bot n'a pas déjà choisi un autre coup).
+    const reachable = line.slice(0, r.ply).join(' ') === r.prefix && (ply <= r.ply || line[r.ply] === r.bot);
+    const reveal = !reachable || ply > r.ply + 1; // on ne dévoile jamais une réponse encore à trouver (même plus loin dans la variante)
     const st = cur && !done ? '<span style="color:#3b82f6;font-weight:800">en cours</span>'
       : r.ids.some(toReview) ? '<span class="warn">à revoir</span>'
       : r.ids.every(isMastered) ? '<span style="color:var(--green);font-weight:800">✓</span>' : '<span style="color:var(--muted)">—</span>';
@@ -81,29 +119,27 @@ function drawTree() {
 }
 
 function step() {
-  if (ply >= line.length) return finishVariant();
+  if (ply >= endPly) return finishStage();
   if (!userTurn()) {
     draw(); clearTimeout(timer);
     timer = setTimeout(() => {
       const san = line[ply]; ply++; moveSound(san);
-      const rows = branchRows(opening).filter(r => r.ids.includes(variant.id));
-      const known = rows.length && ply > rows[rows.length - 1].ply;
-      const partial = rows.find(r => r.ply === ply - 1);
-      msg = { title: `Le bot joue ${moveLabel(ply - 1, san)}`, text: known ? `${variant.name} · à toi de trouver la réponse.` : partial ? `${partial.name} · à toi de trouver la réponse.` : 'À toi de trouver la réponse.' };
-      if (ply >= line.length) finishVariant(); else draw();
+      msg = { title: `Le bot joue ${moveLabel(ply - 1, san)}`, text: 'À toi de trouver la réponse.' };
+      if (ply >= endPly) finishStage(); else draw();
     }, ply === 0 ? 700 : 650);
   } else draw();
 }
 
 function onMove(from, to, promo) {
-  if (done || !userTurn()) return;
+  if (done || replaying || !userTurn()) return;
   const c = chessAt(ply);
   let mv; try { mv = c.move({ from, to, promotion: promo }); } catch { return; }
   const expected = line[ply];
   if (mv.san === expected) {
     moveSound(mv.san); ply++;
-    msg = { title: `Bien joué ! ${moveLabel(ply - 1, mv.san)} ✓`, text: ply >= line.length ? '' : 'Le bot réfléchit…' };
+    msg = { title: `Bien joué ! ${moveLabel(ply - 1, mv.san)} ✓`, text: ply >= endPly ? '' : 'Le bot réfléchit…' };
     board.set({ fen: c.fen(), lastMove: [from, to], movable: null, highlights: { [to]: 'good' } });
+    root.querySelector('#sub').textContent = subtitle();
     clearTimeout(timer); timer = setTimeout(step, 500);
   } else {
     play('error'); errors++;
@@ -118,28 +154,35 @@ function onMove(from, to, promo) {
 function expectedMove() { const c = chessAt(ply); return c.move(line[ply]); }
 
 function hint() {
-  if (done || !userTurn()) return;
+  if (done || replaying || !userTurn()) return;
   const m = expectedMove();
   msg = { title: '💡 Indice', text: 'La pièce à jouer est entourée en vert.' };
   draw({ highlights: { [m.from]: 'hint' } });
 }
 
 function showMove() {
-  if (done || !userTurn()) return;
+  if (done || replaying || !userTurn()) return;
   shown = true; const m = expectedMove();
-  msg = { title: `Le bon coup : ${moveLabel(ply, m.san)}`, text: 'Joue-le pour continuer. Cette variante sera à revoir.' };
+  msg = { title: `Le bon coup : ${moveLabel(ply, m.san)}`, text: 'Joue-le pour continuer. Cette étape sera à revoir.' };
   draw({ arrow: [m.from, m.to], highlights: { [m.from]: 'hint' } });
 }
 
-async function finishVariant() {
+async function finishStage() {
   done = true; const ok = !errors && !shown;
-  await record(variant.id, ok);
+  await record(variant.id, stage, ok);
   if (reviewQueue) reviewQueue = reviewQueue.filter(id => id !== variant.id || !ok);
-  const next = reviewQueue ? (reviewQueue.length ? (ok ? 'Variante suivante' : 'Recommencer') : null) : 'Variante suivante';
+  const last = stage + 1 >= stages.length;
+  const n = stages.length;
+  const btn = (a, t, cls = '') => `<button class="pill ${cls}" data-a="${a}">${t}</button>`;
+  let buttons = [];
+  if (ok && !last) buttons.push(btn('deeper', `Continuer cette variante ▶ étape ${stage + 2}/${n}`));
+  if (reviewQueue) buttons.push(reviewQueue.length ? btn('next', ok ? 'Variante suivante' : 'Recommencer', ok && !last ? 'grey' : '') : '<span class="pill">Révision terminée ✓</span>');
+  else buttons.push(btn('next', 'Variante suivante', ok && !last ? 'grey' : ''));
+  buttons.push(btn('again', ok ? 'Rejouer' : 'Rejouer l\'étape', 'grey'), btn('back', 'Retour', 'blue'));
   msg = {
-    title: ok ? `Variante maîtrisée : ${variant.name} 🏆` : `${variant.name} : à revoir`,
-    text: ok ? 'Zéro faute, bravo !' : 'Elle reviendra dans ta révision du jour.',
-    buttons: `<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">${next ? `<button class="pill" data-a="next">${next}</button>` : '<span class="pill">Révision terminée ✓</span>'}<button class="pill grey" data-a="again">Rejouer</button><button class="pill blue" data-a="back">Retour</button></div>`,
+    title: ok ? (last ? `Variante maîtrisée : ${variant.name} 🏆` : `Réussi ! Étape ${stage + 1}/${n} 🏆`) : `Étape ${stage + 1}/${n} : à revoir`,
+    text: ok ? (last ? `Les ${n} étapes sont faites, zéro faute. Bravo !` : `Zéro faute ! Continue pour aller plus loin dans cette variante.`) : 'Cette étape reviendra dans ta révision du jour.',
+    buttons: `<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">${buttons.join('')}</div>`,
   };
   play(ok ? 'victory' : 'notify');
   draw();
@@ -147,10 +190,13 @@ async function finishVariant() {
 
 function endAction(a) {
   if (a === 'back') { location.hash = '#/openings'; return; }
-  if (a === 'again') { startVariant(variant.id); return; }
+  if (a === 'again') { startVariant(variant.id, stage); return; }
+  if (a === 'deeper') { startVariant(variant.id, stage + 1); return; }
   if (reviewQueue) {
     if (!reviewQueue.length) { location.hash = '#/openings'; return; }
     const id = reviewQueue.find(x => x !== variant.id) || reviewQueue[0];
-    const v = VARIANT_BY_ID[id]; opening = v.opening; startVariant(id);
+    const v = VARIANT_BY_ID[id]; opening = v.opening; startVariant(id, failStage(id) ?? 0);
   } else startVariant();
 }
+
+export { stagesDone };
