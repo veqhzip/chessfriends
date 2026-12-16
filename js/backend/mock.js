@@ -83,5 +83,7 @@ export const mockBackend = {
     return () => queryListeners.delete(q);
   },
   async getQuery(coll, field, op, value) { return new Promise(r => runQuery({ coll, field, op, value, cb: r })); },
+  async refresh(path) { return this.get(path); },
+  async transact(path, fn) { const d = await this.get(path); const patch = fn(d); if (patch) await this.update(path, patch); return patch; },
   arrayUnion: (...v) => ({ __arrayUnion: v }),
 };

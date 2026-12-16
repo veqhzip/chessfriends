@@ -1,7 +1,7 @@
 import { backend } from '../backend/index.js';
 import { state, esc, avatar, nameOf, profileOf, fmtClock, settings, TC_ICON, frSan, toast } from '../state.js';
 import {
-  gamePath, chessFromMoves, makeMove, prepareMove, replayGame, revealMoves, needsPick, pickHidden, moveText, FUN_BY_ID, colorOf, opponentOf, turnOf, remaining, claimTimeout, resign,
+  gamePath, chessFromMoves, makeMove, prepareMove, replayGame, revealMoves, needsPick, pickHidden, moveText, FUN_BY_ID, colorOf, opponentOf, turnOf, remaining, safeClaimTimeout, resign,
   offerDraw, answerDraw, requestUndo, answerUndo, pauseGame, setReady, rematch, acceptGame, declineGame, resultFor,
 } from '../chess/game.js';
 import { Board } from '../ui/board.js';
@@ -15,7 +15,8 @@ export function render(r, [id]) {
   root.innerHTML = `<div style="padding:40px;text-align:center"><span class="spin"></span></div>`;
   unsub = backend.watch(gamePath(id), doc => { if (!doc) { root.innerHTML = '<div class="empty" style="margin-top:40px">Partie introuvable.</div>'; return; } onGame(doc); });
   tick = setInterval(onTick, 100);
-  return () => { unsub && unsub(); clearInterval(tick); board && board.destroy(); board = null; state.pauseDiscreet = false; cd && cd.remove(); cd = null; document.querySelector('.modal.endm')?.remove(); };
+  document.addEventListener('visibilitychange', onVisible);
+  return () => { document.removeEventListener('visibilitychange', onVisible); unsub && unsub(); clearInterval(tick); board && board.destroy(); board = null; state.pauseDiscreet = false; cd && cd.remove(); cd = null; document.querySelector('.modal.endm')?.remove(); };
 }
 export function onData() { if (g) drawStatic(); }
 
@@ -72,7 +73,7 @@ async function onMove(from, to, promo) {
   // Affichage immédiat, puis envoi.
   board.set({ fen: c.fen(), lastMove: [from, to], movable: null, extraMoves: null });
   lastLen = g.moves.length + 1;
-  const res = await makeMove(g, from, to, promo);
+  const res = await sendMove(() => makeMove(g, from, to, promo));
   if (!res) drawStatic();
 }
 
@@ -84,6 +85,19 @@ async function onTap(sq) {
   if (await confirmBox(`Le pion ${sq} sera ta dame cachée ?`, 'Il joue comme un pion. À tout moment, tu pourras le jouer comme une dame : il sera alors révélé. Ton choix ne pourra plus changer.', 'Valider', 'Changer')) await pickHidden(g, sq);
 }
 
+// Envoi d'un coup : si le serveur ne confirme pas vite (réseau faible), on prévient le joueur.
+async function sendMove(fn) {
+  const t = setTimeout(() => showSending(true), 3000);
+  try { return await fn(); }
+  catch (e) { console.error(e); toast('⚠️ Coup non envoyé, vérifie ta connexion'); return null; }
+  finally { clearTimeout(t); showSending(false); }
+}
+function showSending(on) {
+  let el = document.getElementById('sending');
+  if (on && !el) { el = document.createElement('div'); el.id = 'sending'; el.className = 'turn wait'; el.textContent = '📡 Envoi du coup… connexion lente, garde l\'appli ouverte'; root.querySelector('#banners')?.before(el); }
+  if (!on && el) el.remove();
+}
+
 // Joue le premove dès que c'est notre tour (s'il est encore légal).
 async function tryPremove() {
   if (!premove || !canPlay()) return;
@@ -93,7 +107,7 @@ async function tryPremove() {
   moveSound(mv.san);
   board.set({ fen: c.fen(), lastMove: [pm.from, pm.to], movable: null, premove: null });
   lastLen = g.moves.length + 1;
-  if (!(await makeMove(g, pm.from, pm.to, pm.promo || 'q'))) drawStatic();
+  if (!(await sendMove(() => makeMove(g, pm.from, pm.to, pm.promo || 'q')))) drawStatic();
 }
 
 // Annonces du mode Dame cachée pour le dernier coup.
@@ -208,7 +222,27 @@ function drawPause() {
   } else pauseBox.querySelector('.sheet').innerHTML = html;
 }
 
+// Temps écoulé : on vérifie d'abord sur le serveur que le coup adverse n'est pas simplement en retard.
+let claimWait = 0, lastResync = 0;
+async function checkTimeout(color) {
+  claimWait = Date.now() + 2500;
+  const r = await safeClaimTimeout(g, color);
+  if (r && r !== true && g && r.id === g.id && ((r.moves || []).length !== g.moves.length || r.status !== g.status)) onGame(r);
+}
+
+// Filet de sécurité : pendant le tour adverse, on relit la partie sur le serveur toutes les 8 s
+// (si le temps réel a décroché, on récupère quand même le coup).
+async function resync(force = false) {
+  if (!g || g.status === 'finished' || g.status === 'declined') return;
+  if (!force && (turnOf(g) === myColor && g.status === 'active' || Date.now() - lastResync < 8000)) return;
+  lastResync = Date.now();
+  const fresh = await backend.refresh(gamePath(gameId));
+  if (fresh && g && fresh.id === g.id && ((fresh.moves || []).length !== g.moves.length || fresh.status !== g.status || !!fresh.pause !== !!g.pause || JSON.stringify(fresh.hq || null) !== JSON.stringify(g.hq || null))) onGame(fresh);
+}
+const onVisible = () => { if (document.visibilityState === 'visible') resync(true); };
+
 function onTick() {
+  resync();
   if (!g || !root.querySelector('#me')) return;
   const t = backend.now();
   for (const color of ['w', 'b']) {
@@ -217,7 +251,7 @@ function onTick() {
     el.textContent = g.tc.base ? fmtClock(ms) : '∞';
     const running = g.status === 'active' && !g.pause && !needsPick(g) && turnOf(g) === color;
     el.className = 'clock' + (g.pause ? ' off' : running ? (g.tc.base && ms < 20000 ? ' low' : ' on') : '');
-    if (running && g.tc.base && ms <= 0 && !(g.resumeAt && t < g.resumeAt)) { claimTimeout(g, color); g = { ...g, status: 'finished' }; }
+    if (running && g.tc.base && ms <= 0 && !(g.resumeAt && t < g.resumeAt) && Date.now() > claimWait) checkTimeout(color);
   }
   // Compte à rebours 3-2-1 à la reprise.
   if (g.resumeAt && t < g.resumeAt && g.status === 'active') {

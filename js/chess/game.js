@@ -166,6 +166,21 @@ export async function finish(g, result) {
   await backend.update(gamePath(g.id), patch);
 }
 
+// Victoire au temps vérifiée sur le serveur : on ne la déclare que si l'adversaire n'a vraiment pas joué.
+// Renvoie true si la partie a été terminée, sinon la version serveur de la partie (ou null).
+export async function safeClaimTimeout(g, color) {
+  let fresh = null;
+  const patch = await backend.transact(gamePath(g.id), doc => {
+    fresh = doc;
+    if (!doc || doc.status !== 'active' || doc.pause || (doc.moves || []).length !== g.moves.length || turnOf(doc) !== color) return null;
+    if (doc.resumeAt && now() < doc.resumeAt) return null;
+    const left = remaining(doc, color);
+    if (left == null || left > 0) return null;
+    return { status: 'finished', result: { winner: color === 'w' ? 'b' : 'w', reason: 'temps écoulé' }, finishedAt: now(), turnStart: null, pause: null, drawOffer: null, undoReq: null, [`clocks.${color}`]: 0 };
+  }).catch(e => { console.warn('Vérification du temps impossible', e); return null; });
+  return patch ? true : (fresh ? { ...fresh, id: g.id } : null);
+}
+
 export const resign = g => finish(g, { winner: colorOf(g) === 'w' ? 'b' : 'w', reason: 'abandon' });
 export const claimTimeout = (g, color) => finish(g, { winner: color === 'w' ? 'b' : 'w', reason: 'temps écoulé' });
 

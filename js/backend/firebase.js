@@ -8,7 +8,8 @@ export async function createFirebaseBackend(config) {
   const F = await import(`${base}/firebase-firestore.js`);
   const app = initializeApp(config);
   const auth = A.getAuth(app);
-  const db = F.initializeFirestore(app, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }) });
+  // Détection auto du « long polling » : indispensable sur certains réseaux (Wi-Fi d'entreprise, proxys) qui coupent le temps réel.
+  const db = F.initializeFirestore(app, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }), experimentalAutoDetectLongPolling: true });
   let offset = 0;
 
   const snapToObj = s => (s.exists() ? { id: s.id, ...s.data() } : null);
@@ -56,10 +57,26 @@ export async function createFirebaseBackend(config) {
     async update(path, patch) { await F.updateDoc(F.doc(db, path), convert(patch)); },
     async add(coll, data) { const r = await F.addDoc(F.collection(db, coll), clean(data)); return r.id; },
     async del(path) { await F.deleteDoc(F.doc(db, path)); },
-    watch(path, cb) { return F.onSnapshot(F.doc(db, path), s => cb(snapToObj(s)), e => console.error(e)); },
+    // Écoute temps réel qui se relance toute seule si la connexion casse.
+    watch(path, cb) {
+      let un = null, stopped = false;
+      const start = () => { un = F.onSnapshot(F.doc(db, path), s => cb(snapToObj(s)), e => { console.error(e); if (!stopped) setTimeout(start, 1500); }); };
+      start();
+      return () => { stopped = true; un && un(); };
+    },
+    // Lecture forcée depuis le serveur (pas le cache).
+    async refresh(path) { try { return snapToObj(await F.getDocFromServer(F.doc(db, path))); } catch { return null; } },
+    // Lecture + écriture atomiques : fn(doc) renvoie le patch à appliquer, ou null.
+    async transact(path, fn) {
+      const ref = F.doc(db, path);
+      return F.runTransaction(db, async tx => { const s = await tx.get(ref); const patch = fn(snapToObj(s)); if (patch) tx.update(ref, convert(patch)); return patch; });
+    },
     watchQuery(coll, field, op, value, cb) {
       const q = F.query(F.collection(db, coll), F.where(field, op, value));
-      return F.onSnapshot(q, s => cb(s.docs.map(d => ({ id: d.id, ...d.data() }))), e => console.error(e));
+      let un = null, stopped = false;
+      const start = () => { un = F.onSnapshot(q, s => cb(s.docs.map(d => ({ id: d.id, ...d.data() }))), e => { console.error(e); if (!stopped) setTimeout(start, 1500); }); };
+      start();
+      return () => { stopped = true; un && un(); };
     },
     async getQuery(coll, field, op, value) {
       const s = await F.getDocs(F.query(F.collection(db, coll), F.where(field, op, value)));
