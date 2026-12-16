@@ -60,7 +60,7 @@ export function chessFromMoves(moves) {
   return c;
 }
 
-export async function createGame(oppUid, tcId, { rematchOf = null, whiteUid = null, mode = null } = {}) {
+export async function createGame(oppUid, tcId, { rematchOf = null, whiteUid = null, mode = null, inc = 0 } = {}) {
   const me = state.user.uid;
   const tc = TIME_CONTROLS.find(t => t.id === tcId) || TIME_CONTROLS[1];
   const white = whiteUid || (Math.random() < 0.5 ? me : oppUid);
@@ -69,7 +69,7 @@ export async function createGame(oppUid, tcId, { rematchOf = null, whiteUid = nu
     players: [me, oppUid], white, black, createdBy: me,
     names: { [me]: state.profile.pseudo, [oppUid]: nameOf(oppUid) },
     emojis: { [me]: state.profile.emoji || '😎' },
-    status: 'invited', tc: { id: tc.id, label: tc.label, kind: tc.kind, base: tc.base },
+    status: 'invited', tc: { id: tc.id, label: tc.label + (tc.base && inc ? ` + ${inc / 1000} s` : ''), kind: tc.kind, base: tc.base, inc: tc.base ? inc : 0 },
     moves: [], fen: new Chess().fen(), clocks: { w: tc.base, b: tc.base }, turnStart: null,
     pause: null, resumeAt: null, drawOffer: null, undoReq: null, result: null,
     createdAt: now(), startedAt: null, finishedAt: null, lastMoveAt: null, analysis: null, rematchOf, rematchId: null,
@@ -149,7 +149,7 @@ export async function makeMove(g, from, to, promotion = 'q') {
   if (g.tc.base) {
     const left = remaining(g, color, t);
     if (left <= 0) { await finish(g, { winner: color === 'w' ? 'b' : 'w', reason: 'temps écoulé' }); return null; }
-    patch[`clocks.${color}`] = left;
+    patch[`clocks.${color}`] = left + (g.tc.inc || 0); // ajout de temps par coup
   }
   patch.turnStart = t;
   const end = pm.king ? { winner: color, reason: 'roi capturé' } : g.mode ? funEnd(c, replayGame(moves, g.hq).hq) : endInfo(c);
@@ -219,7 +219,7 @@ export async function setReady(g) {
 export async function rematch(g) {
   if (g.rematchId) return g.rematchId;
   const opp = opponentOf(g);
-  const id = await createGame(opp, g.tc.id, { rematchOf: g.id, whiteUid: g.black, mode: g.mode || null });
+  const id = await createGame(opp, g.tc.id, { rematchOf: g.id, whiteUid: g.black, mode: g.mode || null, inc: g.tc.inc || 0 });
   await backend.update(gamePath(g.id), { rematchId: id });
   return id;
 }

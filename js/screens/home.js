@@ -74,12 +74,14 @@ export function newGameDialog(preselect) {
   const fr = friends();
   if (!fr.length) { addFriendDialog(true); return; }
   let opp = preselect && fr.includes(preselect) ? preselect : fr[0];
-  let tc = 'blitz5'; let mode = null; let fun = false;
+  let tc = 'blitz5'; let mode = null; let fun = false; let inc = 0;
   const body = () => `<div class="bigico">⚔️</div><h2>Nouvelle partie</h2><p>Les couleurs sont tirées au sort.</p>
     <div style="text-align:left;font-weight:800;font-size:13px;margin:4px 0 6px;color:var(--muted)">CONTRE</div>
     ${fr.map(id => `<button class="opt ${id === opp ? 'on' : ''}" data-act="opp" data-id="${id}">${avatar(profileOf(id), 34)}<span>${esc(profileOf(id)?.pseudo || '…')}</span></button>`).join('')}
     <div style="text-align:left;font-weight:800;font-size:13px;margin:10px 0 6px;color:var(--muted)">CADENCE</div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">${TIME_CONTROLS.map(t => `<button class="opt ${t.id === tc ? 'on' : ''}" style="margin:0;justify-content:center" data-act="tc" data-id="${t.id}">${TC_ICON[t.kind]} ${t.label}</button>`).join('')}</div>
+    ${TIME_CONTROLS.find(t => t.id === tc)?.base ? `<div style="text-align:left;font-weight:800;font-size:13px;margin:10px 0 6px;color:var(--muted)">AJOUT DE TEMPS À CHAQUE COUP</div>
+    <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:5px">${[0, 1000, 2000, 5000, 10000].map(v => `<button class="opt ${v === inc ? 'on' : ''}" style="margin:0;justify-content:center;padding:9px 2px;font-size:13px" data-act="inc" data-v="${v}">${v ? '+' + v / 1000 + ' s' : 'Aucun'}</button>`).join('')}</div>` : ''}
     <div style="text-align:left;font-weight:800;font-size:13px;margin:10px 0 6px;color:var(--muted)">MODE</div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px"><button class="opt ${!fun ? 'on' : ''}" style="margin:0;justify-content:center" data-act="normal">♟️ Normal</button><button class="opt ${fun ? 'on' : ''}" style="margin:0;justify-content:center" data-act="fun">🎉 Fun</button></div>
     ${fun ? FUN_MODES.map(f => `<button class="opt ${mode === f.id ? 'on' : ''}" data-act="mode" data-id="${f.id}" style="margin-top:6px;align-items:flex-start;text-align:left"><span style="font-size:26px">${f.icon}</span><span><b>${f.name}</b><small style="display:block;font-weight:600;opacity:.75;font-size:12px;line-height:1.3">${f.desc}</small></span></button>`).join('') + '<div style="font-size:12px;color:var(--muted);margin-top:4px">D\'autres modes arrivent bientôt. Score Fun séparé.</div>' : ''}
@@ -88,12 +90,13 @@ export function newGameDialog(preselect) {
     onClick: async (act, b, close) => {
       if (act === 'opp') opp = b.dataset.id;
       if (act === 'tc') tc = b.dataset.id;
+      if (act === 'inc') inc = +b.dataset.v;
       if (act === 'normal') { fun = false; mode = null; }
       if (act === 'fun') { fun = true; mode = mode || FUN_MODES[0].id; }
       if (act === 'mode') mode = b.dataset.id;
       if (act === 'go') {
         b.disabled = true;
-        const id = await createGame(opp, tc, { mode: fun ? mode : null });
+        const id = await createGame(opp, tc, { mode: fun ? mode : null, inc });
         close(); toast(`Invitation envoyée à ${profileOf(opp)?.pseudo || 'ton pote'} !`);
         location.hash = `#/game/${id}`; return;
       }
