@@ -1,7 +1,7 @@
 import { backend } from '../backend/index.js';
 import { state, esc, avatar, nameOf, profileOf, fmtClock, settings, TC_ICON, frSan, toast } from '../state.js';
 import {
-  gamePath, chessFromMoves, makeMove, prepareMove, replayGame, revealMoves, needsPick, pickHidden, moveText, FUN_BY_ID, checksGiven, HILL, colorOf, opponentOf, turnOf, remaining, safeClaimTimeout, resign,
+  gamePath, chessFromMoves, makeMove, prepareMove, replayGame, revealMoves, castleMoves, needsPick, pickHidden, moveText, FUN_BY_ID, checksGiven, HILL, colorOf, opponentOf, turnOf, remaining, safeClaimTimeout, resign,
   offerDraw, answerDraw, requestUndo, answerUndo, pauseGame, setReady, rematch, acceptGame, declineGame, resultFor,
 } from '../chess/game.js';
 import { Board } from '../ui/board.js';
@@ -212,7 +212,9 @@ function drawStatic() {
   if (!canPre && !canPlay()) premove = null;
   const myHq = g.mode === 'hidden-queen' ? (needsPick(g) ? g.hq?.[myColor] : rep.hq[myColor]) : null;
   const badges = {}; if (myHq) badges[myHq] = { text: '👑', color: '#f5b301' };
-  const extra = canPlay() && myHq && !reviewing ? revealMoves(c, myHq, myColor) : null;
+  let extra = canPlay() && myHq && !reviewing ? revealMoves(c, myHq, myColor) : null;
+  // Échecs 960 : le roque se joue en posant le roi sur sa tour (ou sur sa case d'arrivée).
+  if (g.mode === 'chess960' && canPlay() && !reviewing) extra = castleMoves(c, myColor, rep.rights, rep.homes).flatMap(x => [{ from: x.kingFrom, to: x.rookFrom }, { from: x.kingFrom, to: x.kingTo }]);
   // Brouillard de guerre : on ne voit que les cases que nos pièces atteignent (tout est révélé à la fin).
   const fog = g.mode === 'fog' && g.status === 'active' && colorOf(g) ? visibleSquares(c, myColor) : null;
   const hl = g.mode === 'koth' ? Object.fromEntries(HILL.map(q => [q, 'hill'])) : {};

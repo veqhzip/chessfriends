@@ -8,7 +8,7 @@ export const gamePath = id => `games/${id}`;
 // ---------- Modes Fun ----------
 export const FUN_MODES = [
   { id: 'hidden-queen', name: 'Dame cachée', icon: '👑', desc: 'Chacun choisit en secret un pion qui est en fait une dame. Il joue comme un pion, et tu peux le révéler à tout moment en le jouant comme une dame.' },
-  { id: 'chess960', name: 'Échecs 960', icon: '🔀', desc: 'Les pièces de la dernière rangée sont mélangées au hasard (pareil pour les deux camps). Fini la théorie ! Pas de roque dans cette version.' },
+  { id: 'chess960', name: 'Échecs 960', icon: '🔀', desc: 'Les pièces de la dernière rangée sont mélangées au hasard (pareil pour les deux camps). Fini la théorie ! Pour roquer, pose ton roi sur ta tour.' },
   { id: 'three-check', name: '3 échecs', icon: '➕', desc: 'Le premier qui met 3 fois le roi adverse en échec gagne. Le mat gagne aussi.' },
   { id: 'koth', name: 'Roi de la colline', icon: '⛰️', desc: 'Amène ton roi sur une des 4 cases du centre (d4, e4, d5, e5) pour gagner. Le mat gagne aussi.' },
   { id: 'fog', name: 'Brouillard de guerre', icon: '🌫️', desc: 'Tu ne vois que les cases où tes pièces peuvent aller. Le reste de l\'échiquier est caché.' },
@@ -50,9 +50,18 @@ function kingSq(c, col) { for (const row of c.board()) for (const p of row) if (
 // Rejoue la partie et suit les pions dame cachée (hq = case actuelle, null si révélée, promue ou prise).
 export function replayGame(moves, hqStart = null, startFen = null) {
   const c = startFen ? new Chess(startFen) : new Chess(); const hq = { w: hqStart?.w || null, b: hqStart?.b || null }; const events = []; let last = null;
+  // Échecs 960 : on suit nous-mêmes les droits de roque (chess.js ne gère pas le roque 960).
+  const homes = startFen ? home960(startFen) : null;
+  const rights = homes ? { w: { k: !!homes.w.k, q: !!homes.w.q }, b: { k: !!homes.b.k, q: !!homes.b.q } } : null;
   (moves || []).forEach((m, i) => {
     const col = c.turn();
     if (m.startsWith('K:')) { last = [m.slice(2, 4), m.slice(4, 6)]; events.push({ ply: i, type: 'king', color: col, sq: m.slice(2, 4) }); return; }
+    if (m.startsWith('C:')) {
+      const cm = castleMoves(c, col, rights, homes, true).find(x => x.side === m[2]);
+      if (cm) { doCastle(c, col, cm); last = [cm.kingFrom, cm.kingTo]; }
+      if (rights) rights[col] = { k: false, q: false };
+      return;
+    }
     let mv;
     if (m.startsWith('R:')) {
       const from = m.slice(2, 4), to = m.slice(4, 6);
@@ -64,10 +73,62 @@ export function replayGame(moves, hqStart = null, startFen = null) {
     }
     last = [mv.from, mv.to];
     const opp = other(col);
+    if (rights) {
+      if (mv.piece === 'k') rights[col] = { k: false, q: false };
+      if (mv.from === homes[col].k) rights[col].k = false;
+      if (mv.from === homes[col].q) rights[col].q = false;
+      if (mv.to === homes[opp].k) rights[opp].k = false;
+      if (mv.to === homes[opp].q) rights[opp].q = false;
+    }
     const capSq = mv.flags.includes('e') ? mv.to[0] + mv.from[1] : mv.to;
     if (mv.captured && hq[opp] === capSq) { hq[opp] = null; events.push({ ply: i, type: 'captured', color: opp, sq: capSq }); }
   });
-  return { c, hq, events, last };
+  return { c, hq, events, last, rights, homes };
+}
+
+// ---------- Roque des échecs 960 ----------
+const FILES8 = 'abcdefgh';
+// Cases de départ du roi et des tours (côté roi « k » et côté dame « q ») pour chaque camp.
+export function home960(fen) {
+  const rows = fen.split(' ')[0].split('/');
+  const parse = (row, rank, col) => {
+    let f = 0; const out = { king: null, k: null, q: null }; const rooks = [];
+    for (const ch of row) { if (/\d/.test(ch)) { f += +ch; continue; } const sq = FILES8[f] + rank;
+      if (ch.toLowerCase() === 'k' && (ch === 'K') === (col === 'w')) out.king = sq;
+      if (ch.toLowerCase() === 'r' && (ch === 'R') === (col === 'w')) rooks.push(sq); f++; }
+    for (const r of rooks) { if (!out.king) continue; if (r[0] > out.king[0]) out.k = r; else out.q = r; }
+    return out;
+  };
+  return { w: parse(rows[7], 1, 'w'), b: parse(rows[0], 8, 'b') };
+}
+// Roques possibles pour le camp au trait.
+export function castleMoves(c, col, rights, homes, skipChecks = false) {
+  if (!rights || !homes) return [];
+  const out = []; const r = col === 'w' ? 1 : 8; const opp = other(col);
+  for (const side of ['k', 'q']) {
+    if (!rights[col][side]) continue;
+    const kingFrom = homes[col].king, rookFrom = homes[col][side];
+    const kp = c.get(kingFrom), rp = c.get(rookFrom);
+    if (!kp || kp.type !== 'k' || kp.color !== col || !rp || rp.type !== 'r' || rp.color !== col) continue;
+    const kingTo = (side === 'k' ? 'g' : 'c') + r, rookTo = (side === 'k' ? 'f' : 'd') + r;
+    const files = [kingFrom, kingTo, rookFrom, rookTo].map(q => FILES8.indexOf(q[0]));
+    let ok = true;
+    for (let f = Math.min(...files); f <= Math.max(...files); f++) { const q = FILES8[f] + r; if (q !== kingFrom && q !== rookFrom && c.get(q)) ok = false; }
+    if (ok && !skipChecks) {
+      if (c.inCheck()) ok = false;
+      const a = FILES8.indexOf(kingFrom[0]), b = FILES8.indexOf(kingTo[0]);
+      for (let f = Math.min(a, b); f <= Math.max(a, b); f++) if (c.isAttacked(FILES8[f] + r, opp)) ok = false;
+    }
+    if (ok) out.push({ side, kingFrom, rookFrom, kingTo, rookTo, san: side === 'k' ? 'O-O' : 'O-O-O' });
+  }
+  return out;
+}
+function doCastle(c, col, cm) {
+  c.remove(cm.kingFrom); c.remove(cm.rookFrom);
+  c.put({ type: 'k', color: col }, cm.kingTo); c.put({ type: 'r', color: col }, cm.rookTo);
+  const f = c.fen().split(' ');
+  f[1] = other(col); f[2] = '-'; f[3] = '-'; f[4] = String(+f[4] + 1); if (col === 'b') f[5] = String(+f[5] + 1);
+  c.load(f.join(' '));
 }
 
 // Coups possibles de la dame cachée (hors coups normaux de pion), dont la capture du roi.
@@ -165,6 +226,12 @@ function funEnd(c, hq) {
 export function prepareMove(g, from, to, promotion = 'q') {
   const rep = g.mode ? replayGame(g.moves, g.hq, g.startFen) : { c: chessFromMoves(g.moves, g.startFen), hq: {} };
   const c = rep.c; const col = c.turn();
+  if (g.mode === 'chess960' || g.startFen) {
+    const rp = g.mode ? rep : replayGame(g.moves, null, g.startFen);
+    const normal = (() => { try { return new Chess(c.fen()).moves({ square: from, verbose: true }).some(m => m.to === to); } catch { return false; } })();
+    const cm = castleMoves(c, col, rp.rights, rp.homes).find(x => from === x.kingFrom && (to === x.rookFrom || (to === x.kingTo && !normal)));
+    if (cm) { doCastle(c, col, cm); const san = cm.san + (c.inCheck() ? '+' : ''); return { token: `C:${cm.side}|${san}`, san, c, color: col }; }
+  }
   try { const mv = c.move({ from, to, promotion }); return { token: mv.san, san: mv.san, c, color: col }; } catch {}
   if (g.mode !== 'hidden-queen' || from !== rep.hq[col]) return null;
   const rm = revealMoves(c, from, col).find(m => m.to === to); if (!rm) return null;
