@@ -1,5 +1,5 @@
 import { backend } from '../backend/index.js';
-import { state, settings, saveSetting, THEMES, PIECE_SETS, EMOJIS, AVATAR_COLORS, esc, avatar, toast } from '../state.js';
+import { APP_VERSION, state, settings, saveSetting, THEMES, PIECE_SETS, EMOJIS, AVATAR_COLORS, esc, avatar, toast } from '../state.js';
 import { openModal, confirmBox } from '../ui/modal.js';
 
 let root;
@@ -42,7 +42,7 @@ function draw() {
     <button class="row" id="code"><div class="t">Code ami<small>Touche pour copier</small></div><span class="code">${esc(p.friendCode)}</span></button>
     <button class="row" id="out"><div class="t" style="color:var(--red)">Se déconnecter</div></button>
   </div>
-  <div style="text-align:center;font-size:11px;opacity:.6;padding:6px 20px 10px">ChessFriends · ${backend.mode === 'local' ? 'mode test local' : 'en ligne'} · Pièces et sons : Lichess (licences libres) · Moteur : Stockfish (GPL)</div>`;
+  <div style="text-align:center;font-size:11px;opacity:.6;padding:6px 20px 10px">ChessFriends v${APP_VERSION} · ${backend.mode === 'local' ? 'mode test local' : 'en ligne'} · Pièces et sons : Lichess (licences libres) · Moteur : Stockfish (GPL)</div>`;
 
   root.querySelectorAll('[data-theme]').forEach(b => b.onclick = () => saveSetting('theme', b.dataset.theme));
   root.querySelectorAll('[data-pieces]').forEach(b => b.onclick = () => saveSetting('pieces', b.dataset.pieces));

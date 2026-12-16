@@ -314,7 +314,10 @@ input{font:inherit;-webkit-user-select:text;user-select:text}
 
 /* Fond continu jusqu'en bas de l'écran (plus de bande sombre sous le contenu) */
 html{background:var(--nav)}
-body{background:var(--bg);background-attachment:fixed;min-height:100vh;min-height:100dvh}
+/* Le dégradé est peint sur un calque fixe qui couvre tout l'écran (l'iPhone ignore « background-attachment: fixed »). */
+body{background:transparent;min-height:100vh;min-height:100dvh}
+body::before{content:'';position:fixed;top:0;left:0;right:0;bottom:0;height:100lvh;background:var(--bg);z-index:-1;pointer-events:none}
+html,body{overflow-x:hidden}
 #app{min-height:100vh;min-height:100dvh;background:transparent;box-sizing:border-box}
 
 /* Pastille de notification */
