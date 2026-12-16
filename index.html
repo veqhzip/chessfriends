@@ -23,16 +23,6 @@
   <a href="#/stats" data-tab="stats"><i>📊</i>Stats</a>
   <a href="#/settings" data-tab="settings"><i>⚙️</i>Réglages</a>
 </nav>
-<script>/* Bug iOS (appli installée) : après l'ouverture du clavier, l'iPhone rétrécit la zone de l'appli (~60 px) et la laisse comme ça. On force iOS à la recalculer. */
-(function(){var st=navigator.standalone||(window.matchMedia&&matchMedia('(display-mode: standalone)').matches);if(!st)return;
-var maxH=0;function full(){var p=innerHeight>=innerWidth;var sh=p?Math.max(screen.height,screen.width):Math.min(screen.height,screen.width);return Math.max(maxH,sh)}
-function typing(){var a=document.activeElement;return a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.isContentEditable)}
-function fix(n){n=n||0;if(typing())return;if(innerHeight>=full()-4)return;var el=document.getElementById('app');if(!el)return;var y=el.scrollTop;el.style.display='none';void el.offsetHeight;void document.body.offsetHeight;el.style.display='';el.scrollTop=y;if(n<3)setTimeout(function(){fix(n+1)},250)}
-addEventListener('resize',function(){if(innerHeight>maxH&&!typing())maxH=innerHeight});
-document.addEventListener('focusout',function(){setTimeout(fix,150);setTimeout(fix,600)});
-document.addEventListener('visibilitychange',function(){if(!document.hidden)setTimeout(fix,200)});
-addEventListener('pageshow',function(){setTimeout(fix,300)});addEventListener('load',function(){setTimeout(fix,300)});
-window.__fixViewport=fix})();</script>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>

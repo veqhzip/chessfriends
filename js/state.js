@@ -1,4 +1,4 @@
-export const APP_VERSION = 30;
+export const APP_VERSION = 31;
 import { backend } from './backend/index.js';
 
 export const DEFAULT_SETTINGS = {
@@ -9,11 +9,11 @@ export const DEFAULT_SETTINGS = {
 };
 
 export const THEMES = {
-  neon: { bgEnd: '#0b0f1a', name: 'Néon', bg: 'linear-gradient(180deg,#1f2a44 0%,#141b2d 45%,#0b0f1a 100%)', nav: '#05070d', light: '#d6deea', dark: '#4b5b7a', ink: '#0f172a', chip: 'rgba(255,255,255,.12)' },
-  ocean: { bgEnd: '#1e3a8a', name: 'Océan', bg: 'linear-gradient(180deg,#22c1f0 0%,#2f6bff 50%,#1e3a8a 100%)', nav: '#0b1b3f', light: '#e6f3ff', dark: '#4a8fe0', ink: '#0b2350', chip: 'rgba(255,255,255,.2)' },
-  emerald: { bgEnd: '#065f46', name: 'Émeraude', bg: 'linear-gradient(180deg,#34d399 0%,#10a37f 50%,#065f46 100%)', nav: '#062b22', light: '#f4f7dc', dark: '#5fa86a', ink: '#05362b', chip: 'rgba(255,255,255,.2)' },
-  sun: { bgEnd: '#d62246', name: 'Soleil', bg: 'linear-gradient(180deg,#ffb020 0%,#ff6a3d 50%,#d62246 100%)', nav: '#3a0d12', light: '#fff1d9', dark: '#e0804f', ink: '#4a1414', chip: 'rgba(255,255,255,.22)' },
-  green: { bgEnd: '#1d201b', name: 'Classique vert', bg: 'linear-gradient(180deg,#3a3f36 0%,#2a2e27 50%,#1d201b 100%)', nav: '#141612', light: '#eeeed2', dark: '#769656', ink: '#1d201b', chip: 'rgba(255,255,255,.12)' },
+  neon: { bgStart: '#1f2a44', bgEnd: '#0b0f1a', name: 'Néon', bg: 'linear-gradient(180deg,#1f2a44 0%,#141b2d 45%,#0b0f1a 100%)', nav: '#05070d', light: '#d6deea', dark: '#4b5b7a', ink: '#0f172a', chip: 'rgba(255,255,255,.12)' },
+  ocean: { bgStart: '#22c1f0', bgEnd: '#1e3a8a', name: 'Océan', bg: 'linear-gradient(180deg,#22c1f0 0%,#2f6bff 50%,#1e3a8a 100%)', nav: '#0b1b3f', light: '#e6f3ff', dark: '#4a8fe0', ink: '#0b2350', chip: 'rgba(255,255,255,.2)' },
+  emerald: { bgStart: '#34d399', bgEnd: '#065f46', name: 'Émeraude', bg: 'linear-gradient(180deg,#34d399 0%,#10a37f 50%,#065f46 100%)', nav: '#062b22', light: '#f4f7dc', dark: '#5fa86a', ink: '#05362b', chip: 'rgba(255,255,255,.2)' },
+  sun: { bgStart: '#ffb020', bgEnd: '#d62246', name: 'Soleil', bg: 'linear-gradient(180deg,#ffb020 0%,#ff6a3d 50%,#d62246 100%)', nav: '#3a0d12', light: '#fff1d9', dark: '#e0804f', ink: '#4a1414', chip: 'rgba(255,255,255,.22)' },
+  green: { bgStart: '#3a3f36', bgEnd: '#1d201b', name: 'Classique vert', bg: 'linear-gradient(180deg,#3a3f36 0%,#2a2e27 50%,#1d201b 100%)', nav: '#141612', light: '#eeeed2', dark: '#769656', ink: '#1d201b', chip: 'rgba(255,255,255,.12)' },
 };
 export const PIECE_SETS = {
   staunty: 'Staunty', cardinal: 'Cardinal', california: 'California', maestro: 'Maestro', cburnett: 'Classique', merida: 'Merida',
@@ -45,7 +45,7 @@ export const settings = () => ({ ...DEFAULT_SETTINGS, ...(state.profile?.setting
 export function applyTheme() {
   const s = settings(); const t = THEMES[s.theme] || THEMES.neon;
   const r = document.documentElement.style;
-  r.setProperty('--bg', t.bg); r.setProperty('--bg-end', t.bgEnd); r.setProperty('--nav', t.nav); r.setProperty('--sq-light', t.light);
+  r.setProperty('--bg', t.bg); r.setProperty('--bg-end', t.bgEnd); r.setProperty('--bg-start', t.bgStart); r.setProperty('--nav', t.nav); r.setProperty('--sq-light', t.light);
   r.setProperty('--sq-dark', t.dark); r.setProperty('--ink', t.ink); r.setProperty('--chip', t.chip);
   document.querySelector('meta[name=theme-color]')?.setAttribute('content', t.nav);
 }
