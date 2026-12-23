@@ -9,7 +9,24 @@ export async function createFirebaseBackend(config) {
   const app = initializeApp(config);
   const auth = A.getAuth(app);
   // Détection auto du « long polling » : indispensable sur certains réseaux (Wi-Fi d'entreprise, proxys) qui coupent le temps réel.
-  const db = F.initializeFirestore(app, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }), experimentalAutoDetectLongPolling: true });
+  // Cache en mémoire (le cache sur disque d'iOS bloque parfois la synchro).
+  const db = F.initializeFirestore(app, { localCache: F.memoryLocalCache(), experimentalAutoDetectLongPolling: true });
+  // Relance complète de la connexion temps réel (iOS la coupe en silence quand l'appli passe en arrière-plan).
+  let reco = null, lastReco = 0;
+  const reconnect = () => {
+    if (reco || Date.now() - lastReco < 2000) return reco || Promise.resolve();
+    lastReco = Date.now();
+    reco = (async () => { try { await F.disableNetwork(db); await F.enableNetwork(db); } catch (e) { console.warn(e); } finally { reco = null; } })();
+    return reco;
+  };
+  let hiddenAt = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') hiddenAt = Date.now();
+    else if (hiddenAt && Date.now() - hiddenAt > 2000) reconnect();
+  });
+  addEventListener('online', () => reconnect());
+  addEventListener('pageshow', e => { if (e.persisted) reconnect(); });
+  const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
   let offset = 0;
 
   const snapToObj = s => (s.exists() ? { id: s.id, ...s.data() } : null);
@@ -54,7 +71,13 @@ export async function createFirebaseBackend(config) {
     now() { return Date.now() + offset; },
     async get(path) { return snapToObj(await F.getDoc(F.doc(db, path))); },
     async set(path, data, opts = {}) { await F.setDoc(F.doc(db, path), clean(data), opts.merge ? { merge: true } : {}); },
-    async update(path, patch) { await F.updateDoc(F.doc(db, path), convert(patch)); },
+    async update(path, patch) {
+      // Si le serveur ne confirme pas vite, on relance la connexion (l'écriture en attente part alors tout de suite).
+      const p = F.updateDoc(F.doc(db, path), convert(patch));
+      const t = setTimeout(() => reconnect(), 2500);
+      try { await p; } finally { clearTimeout(t); }
+    },
+    reconnect,
     async add(coll, data) { const r = await F.addDoc(F.collection(db, coll), clean(data)); return r.id; },
     async del(path) { await F.deleteDoc(F.doc(db, path)); },
     // Écoute temps réel qui se relance toute seule si la connexion casse.
@@ -65,11 +88,16 @@ export async function createFirebaseBackend(config) {
       return () => { stopped = true; un && un(); };
     },
     // Lecture forcée depuis le serveur (pas le cache).
-    async refresh(path) { try { return snapToObj(await F.getDocFromServer(F.doc(db, path))); } catch { return null; } },
+    // Passe par une transaction (requête directe au serveur, indépendante du flux temps réel qui peut décrocher).
+    async refresh(path) {
+      const ref = F.doc(db, path);
+      try { return await withTimeout(F.runTransaction(db, async tx => snapToObj(await tx.get(ref))), 5000); }
+      catch { reconnect(); return null; }
+    },
     // Lecture + écriture atomiques : fn(doc) renvoie le patch à appliquer, ou null.
     async transact(path, fn) {
       const ref = F.doc(db, path);
-      return F.runTransaction(db, async tx => { const s = await tx.get(ref); const patch = fn(snapToObj(s)); if (patch) tx.update(ref, convert(patch)); return patch; });
+      return F.runTransaction(db, async tx => { const s = await tx.get(ref); const patch = fn(snapToObj(s)); if (patch) tx.update(ref, convert(patch)); return patch; }, { maxAttempts: 5 });
     },
     watchQuery(coll, field, op, value, cb) {
       const q = F.query(F.collection(db, coll), F.where(field, op, value));

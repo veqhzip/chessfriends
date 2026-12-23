@@ -137,10 +137,14 @@ async function onTap(sq) {
 
 // Envoi d'un coup : si le serveur ne confirme pas vite (réseau faible), on prévient le joueur.
 async function sendMove(fn) {
-  const t = setTimeout(() => showSending(true), 3000);
-  try { return await fn(); }
-  catch (e) { console.error(e); toast('⚠️ Coup non envoyé, vérifie ta connexion'); return null; }
-  finally { clearTimeout(t); showSending(false); }
+  const t = setTimeout(() => showSending(true), 2000);
+  try {
+    for (let i = 0; i < 6; i++) {
+      try { return await fn(); }
+      catch (e) { console.warn(e); showSending(true); await backend.reconnect?.(); await new Promise(r => setTimeout(r, 1500)); }
+    }
+    toast('⚠️ Coup non envoyé, vérifie ta connexion'); return null;
+  } finally { clearTimeout(t); showSending(false); }
 }
 function showSending(on) {
   let el = document.getElementById('sending');
@@ -300,14 +304,21 @@ async function checkTimeout(color) {
   if (r && r !== true && g && r.id === g.id && ((r.moves || []).length !== g.moves.length || r.status !== g.status)) onGame(r);
 }
 
-// Filet de sécurité : pendant le tour adverse, on relit la partie sur le serveur toutes les 8 s
-// (si le temps réel a décroché, on récupère quand même le coup).
+// Filet de sécurité : on relit la partie directement sur le serveur (toutes les 2 s quand on attend
+// l'adversaire ou la fin d'une pause). Si le temps réel a décroché, on récupère le coup et on relance la connexion.
+const sig = d => JSON.stringify([(d.moves || []).length, d.status, d.pause || null, d.resumeAt || null, d.hq || null, d.drawOffer || null, d.undoReq || null]);
+let resyncing = false;
 async function resync(force = false) {
-  if (!g || g.status === 'finished' || g.status === 'declined') return;
-  if (!force && (turnOf(g) === myColor && g.status === 'active' || Date.now() - lastResync < 8000)) return;
-  lastResync = Date.now();
-  const fresh = await backend.refresh(gamePath(gameId));
-  if (fresh && g && fresh.id === g.id && ((fresh.moves || []).length !== g.moves.length || fresh.status !== g.status || !!fresh.pause !== !!g.pause || JSON.stringify(fresh.hq || null) !== JSON.stringify(g.hq || null))) onGame(fresh);
+  if (!g || g.status === 'finished' || g.status === 'declined' || resyncing) return;
+  if (document.visibilityState === 'hidden') return;
+  const waiting = g.status !== 'active' || g.pause || turnOf(g) !== myColor || (g.resumeAt && backend.now() < g.resumeAt + 1000);
+  if (!force && Date.now() - lastResync < (waiting ? 2000 : 6000)) return;
+  lastResync = Date.now(); resyncing = true;
+  try {
+    const fresh = await backend.refresh(gamePath(gameId));
+    if (!fresh || !g || fresh.id !== g.id || (fresh.moves || []).length < g.moves.length) return;
+    if (sig(fresh) !== sig(g)) { onGame(fresh); backend.reconnect?.(); }
+  } finally { resyncing = false; }
 }
 const onVisible = () => { if (document.visibilityState === 'visible') resync(true); };
 
@@ -323,7 +334,7 @@ function onTick() {
     el.className = 'clock' + (g.pause ? ' off' : running ? (g.tc.base && ms < 20000 ? ' low' : ' on') : '');
     if (running && g.tc.base && ms <= 0 && !(g.resumeAt && t < g.resumeAt) && Date.now() > claimWait) checkTimeout(color);
   }
-  // Compte à rebours 3-2-1 à la reprise.
+  // Compte à rebours de 10 s à la reprise.
   if (g.resumeAt && t < g.resumeAt && g.status === 'active') {
     const n = Math.ceil((g.resumeAt - t) / 1000);
     if (!cd) { cd = document.createElement('div'); cd.className = 'countdown'; document.body.appendChild(cd); }

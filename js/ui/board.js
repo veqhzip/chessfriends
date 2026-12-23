@@ -26,7 +26,17 @@ export class Board {
   destroy() { window.removeEventListener('pointermove', this._mv); window.removeEventListener('pointerup', this._up); }
 
   // state: { fen, lastMove:[from,to], movable:'w'|'b'|null, highlights:{sq:cls}, badges:{sq:{text,color}}, hint:sq }
-  set(state) { if (this.dropped) { this.noAnim = true; this.dropped = false; } this.state = { ...this.state, ...state }; this.selected = null; this.render(); }
+  set(state) {
+    if (this.dropped) { this.noAnim = true; this.dropped = false; }
+    const prev = this.state; this.state = { ...this.state, ...state };
+    // Même position (ex. une emote reçue) : on garde la pièce sélectionnée.
+    let keep = false;
+    if (this.selected && prev && prev.fen === this.state.fen && prev.movable === this.state.movable) {
+      try { const d = this.legalFrom(this.selected); if (d && d.length) { this.dests = d; keep = true; } } catch {}
+    }
+    if (!keep) this.selected = null;
+    this.render();
+  }
 
   sqAt(clientX, clientY) {
     const r = this.el.getBoundingClientRect();

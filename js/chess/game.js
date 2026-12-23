@@ -255,8 +255,15 @@ export async function makeMove(g, from, to, promotion = 'q') {
   let end = pm.king ? { winner: color, reason: 'roi capturé' } : g.mode === 'hidden-queen' ? funEnd(c, replayGame(moves, g.hq, g.startFen).hq) : endInfo(c);
   if (!end) end = modeWin(g, moves, c, color);
   if (end) Object.assign(patch, { status: 'finished', result: end, finishedAt: t, turnStart: null });
-  await backend.update(gamePath(g.id), patch);
-  return pm;
+  // Écriture vérifiée sur le serveur (transaction) : le coup est soit bien enregistré, soit refusé — jamais « perdu ».
+  let already = false;
+  const res = await backend.transact(gamePath(g.id), doc => {
+    const dm = (doc && doc.moves) || [];
+    if (dm.length === moves.length && dm[dm.length - 1] === pm.token) { already = true; return null; } // déjà envoyé (réponse perdue)
+    if (!doc || doc.status !== 'active' || doc.pause || dm.length !== g.moves.length) return null;
+    return patch;
+  });
+  return res || already ? pm : null;
 }
 
 export async function finish(g, result) {
@@ -303,18 +310,25 @@ export async function answerUndo(g, yes) {
 
 export async function pauseGame(g) {
   if (g.status !== 'active' || g.pause) return;
-  const patch = { pause: { by: state.user.uid, at: now(), ready: {} }, resumeAt: null };
-  if (g.tc.base) { const tc = turnOf(g); patch[`clocks.${tc}`] = remaining(g, tc); }
-  await backend.update(gamePath(g.id), patch);
+  await backend.transact(gamePath(g.id), doc => {
+    if (!doc || doc.status !== 'active' || doc.pause) return null;
+    const patch = { pause: { by: state.user.uid, at: now(), ready: {} }, resumeAt: null };
+    if (doc.tc.base) { const tc = turnOf(doc); patch[`clocks.${tc}`] = remaining(doc, tc); }
+    return patch;
+  });
 }
 
+export const RESUME_DELAY = 10000; // compte à rebours de 10 s à la reprise
+
+// Transaction : les deux « Prêt » sont lus et écrits sur le serveur, la pause ne peut plus rester bloquée d'un côté.
 export async function setReady(g) {
   if (!g.pause) return;
-  const ready = { ...(g.pause.ready || {}), [state.user.uid]: true };
-  if (g.players.every(p => ready[p])) {
-    const at = now() + 3000;
-    await backend.update(gamePath(g.id), { pause: null, resumeAt: at, turnStart: at });
-  } else await backend.update(gamePath(g.id), { 'pause.ready': ready });
+  await backend.transact(gamePath(g.id), doc => {
+    if (!doc || !doc.pause) return null;
+    const ready = { ...(doc.pause.ready || {}), [state.user.uid]: true };
+    if (doc.players.every(p => ready[p])) { const at = now() + RESUME_DELAY; return { pause: null, resumeAt: at, turnStart: at }; }
+    return { 'pause.ready': ready };
+  });
 }
 
 export async function rematch(g) {
