@@ -20,7 +20,7 @@ export const FUN_MODES = [
   { id: 'horde', name: 'Horde', icon: '🐜', desc: 'Les blancs ont 36 pions et pas de roi ! Les blancs gagnent par mat, les noirs en détruisant toute la horde. Les pions de la 1re rangée peuvent avancer de 2 cases.' },
   { id: 'marseillais', name: 'Double coup', icon: '⚡', desc: 'Chacun joue 2 coups d\'affilée (les blancs ne jouent qu\'un coup au tout premier tour). Si ton 1er coup met en échec, ton tour s\'arrête.' },
   { id: 'trap', name: 'Pièce piégée', icon: '💣', desc: 'Chacun choisit en secret une de ses pièces (pas le roi). Celui qui la prend perd aussi la pièce qui a pris ! Seul le roi peut la prendre sans risque.' },
-  { id: 'mystery', name: 'Pièces mystères', icon: '🎲', desc: 'Les pièces derrière les pions sont tirées au hasard (jusqu\'à 2 dames, 3 cavaliers…), pareil pour les deux camps. Pas de roque.' },
+  { id: 'mystery', name: 'Pièces mystères', icon: '🎲', desc: 'Les pièces derrière les pions sont tirées au hasard (jusqu\'à 2 dames, 3 tours, 3 fous ou 3 cavaliers), pareil pour les deux camps. Pas de roque.' },
   { id: 'roulette', name: 'Blitz roulette', icon: '⏱️', desc: 'Échecs normaux, mais après chaque coup ton temps restant change au hasard : de 10 s de malus à 10 s de bonus. Il faut une cadence avec pendule.' },
 ];
 export const needsTimer = mode => mode === 'roulette';

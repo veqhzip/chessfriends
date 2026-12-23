@@ -17,12 +17,13 @@ const START = {
   antichess: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w - - 0 1',
 };
 
-// Pièces mystères : roi + 7 pièces tirées au hasard (au plus 2 dames), même rangée pour les deux camps, sans roque.
+// Pièces mystères : roi + 7 pièces tirées au hasard (au plus 2 dames, 3 tours/fous/cavaliers), même rangée pour les deux camps, sans roque.
 export function randomMystery() {
   const pool = () => { const r = Math.random(); return r < .1 ? 'q' : r < .35 ? 'r' : r < .67 ? 'b' : 'n'; };
   for (;;) {
     const row = []; for (let i = 0; i < 7; i++) row.push(pool());
-    if (row.filter(x => x === 'q').length > 2) continue;
+    const n = t => row.filter(x => x === t).length;
+    if (n('q') > 2 || n('r') > 3 || n('b') > 3 || n('n') > 3) continue; // pas trop déséquilibré
     row.splice(Math.floor(Math.random() * 8), 0, 'k');
     const back = row.join('');
     return `${back}/pppppppp/8/8/8/8/PPPPPPPP/${back.toUpperCase()} w - - 0 1`;
