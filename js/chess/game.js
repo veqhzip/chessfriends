@@ -11,7 +11,7 @@ export const FUN_MODES = [
   { id: 'chess960', name: 'Échecs 960', icon: '🔀', desc: 'Les pièces de la dernière rangée sont mélangées au hasard (pareil pour les deux camps). Fini la théorie ! Pour roquer, pose ton roi sur ta tour.' },
   { id: 'three-check', name: '3 échecs', icon: '➕', desc: 'Le premier qui met 3 fois le roi adverse en échec gagne. Le mat gagne aussi.' },
   { id: 'koth', name: 'Roi de la colline', icon: '⛰️', desc: 'Amène ton roi sur une des 4 cases du centre (d4, e4, d5, e5) pour gagner. Le mat gagne aussi.' },
-  { id: 'fog', name: 'Brouillard de guerre', icon: '🌫️', desc: 'Tu ne vois que les cases où tes pièces peuvent aller. Le reste de l\'échiquier est caché.' },
+  { id: 'fog', name: 'Brouillard de guerre', icon: '🌫️', desc: 'Tu ne vois que les cases que tes pièces contrôlent ou où elles peuvent aller. Le reste de l\'échiquier est caché.' },
 ];
 export const HILL = ['d4', 'e4', 'd5', 'e5'];
 

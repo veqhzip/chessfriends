@@ -107,12 +107,27 @@ function showReact(r) {
   setTimeout(() => b.remove(), 2600);
 }
 
-// Cases visibles en brouillard de guerre : nos pièces + toutes les cases où elles peuvent aller.
+// Cases visibles en brouillard de guerre : nos pièces, toutes les cases qu'elles contrôlent
+// (diagonales des pions, cases autour du roi, même si on ne peut pas y aller), et toutes les cases où elles peuvent aller.
 function visibleSquares(c, col) {
-  const f = c.fen().split(' '); f[1] = col; f[3] = '-';
-  let ms = []; try { ms = new Chess(f.join(' ')).moves({ verbose: true }); } catch {}
-  const vis = new Set(ms.map(m => m.to));
+  const vis = new Set();
   for (const row of c.board()) for (const p of row) if (p && p.color === col) vis.add(p.square);
+  // Cases contrôlées (indépendant des clouages, de l'échec ou des cases attaquées par l'adversaire).
+  for (const f of 'abcdefgh') for (let r = 1; r <= 8; r++) { const sq = f + r; try { if (c.attackers(sq, col).length) vis.add(sq); } catch {} }
+  // Avances des pions (une ou deux cases si libres).
+  const dir = col === 'w' ? 1 : -1, start = col === 'w' ? 2 : 7;
+  for (const row of c.board()) for (const p of row) {
+    if (!p || p.color !== col || p.type !== 'p') continue;
+    const f = p.square[0], r = +p.square[1];
+    const one = f + (r + dir); if (r + dir < 1 || r + dir > 8) continue;
+    vis.add(one);
+    if (r === start && !c.get(one)) vis.add(f + (r + 2 * dir));
+  }
+  // Coups légaux (roque, prise en passant…) : on voit la case d'arrivée et le pion pris en passant.
+  const fen = c.fen().split(' '); const mine = fen[1] === col;
+  if (!mine) { fen[1] = col; fen[3] = '-'; }
+  let ms = []; try { ms = new Chess(fen.join(' ')).moves({ verbose: true }); } catch {}
+  for (const m of ms) { vis.add(m.to); if (m.flags.includes('e')) vis.add(m.to[0] + m.from[1]); }
   return [...vis];
 }
 
