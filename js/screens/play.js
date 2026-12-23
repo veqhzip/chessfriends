@@ -1,7 +1,7 @@
 import { backend } from '../backend/index.js';
 import { state, esc, avatar, nameOf, profileOf, fmtClock, settings, TC_ICON, frSan, toast } from '../state.js';
 import {
-  gamePath, chessFromMoves, makeMove, prepareMove, replayGame, revealMoves, castleMoves, needsPick, pickHidden, moveText, FUN_BY_ID, checksGiven, HILL, colorOf, opponentOf, turnOf, remaining, safeClaimTimeout, resign,
+  gamePath, chessFromMoves, makeMove, prepareMove, replayGame, revealMoves, castleMoves, needsPick, pickHidden, pickField, isVariant, vState, moveColors, prepareVariantMove, moveText, FUN_BY_ID, checksGiven, HILL, colorOf, opponentOf, turnOf, remaining, safeClaimTimeout, resign,
   offerDraw, answerDraw, requestUndo, answerUndo, pauseGame, setReady, rematch, acceptGame, declineGame, resultFor,
 } from '../chess/game.js';
 import { Board } from '../ui/board.js';
@@ -11,14 +11,15 @@ import { openModal, confirmBox } from '../ui/modal.js';
 import { reviewHtml } from '../ui/review.js';
 import { shareGame } from '../ui/share.js';
 import { analyzeGame, ANALYSIS_VERSION } from '../chess/analysis.js';
+import { toFen as vToFen, legalMoves as vLegalMoves, sqName, inCheck as vInCheck } from '../chess/variants.js';
 
 const REACTS = ['😂', '😱', '🔥', '👏', '🤔', 'GG'];
-let lastReact = 0, reactWait = 0;
+let lastReact = 0, reactWait = 0, lastRoulette = null;
 let viewPly = null, endEl = null, endProg = 0;
 let root, g, board, unsub, tick, gameId, lastLen = -1, lastStatus = null, endShown = false, cd = null, myColor, premove = null;
 
 export function render(r, [id]) {
-  root = r; gameId = id; g = null; viewPly = null; lastReact = 0; endEl = null; endProg = 0; lastLen = -1; lastStatus = null; endShown = false; premove = null;
+  root = r; gameId = id; g = null; lastRoulette = null; viewPly = null; lastReact = 0; endEl = null; endProg = 0; lastLen = -1; lastStatus = null; endShown = false; premove = null;
   root.innerHTML = `<div style="padding:40px;text-align:center"><span class="spin"></span></div>`;
   unsub = backend.watch(gamePath(id), doc => { if (!doc) { root.innerHTML = '<div class="empty" style="margin-top:40px">Partie introuvable.</div>'; return; } onGame(doc); });
   tick = setInterval(onTick, 100);
@@ -38,6 +39,11 @@ function onGame(doc) {
     moveSound(moveText(g.moves[g.moves.length - 1]));
     if (turnOf(g) === myColor) buzz(40);
     if (g.mode) funToasts(g.moves.length - 1);
+  }
+  // Blitz roulette : bonus / malus de temps du dernier coup.
+  if (g.mode === 'roulette' && g.roulette && g.roulette.ply === g.moves.length - 1 && lastRoulette !== g.roulette.ply) {
+    lastRoulette = g.roulette.ply; const r = g.roulette; const mine = r.color === myColor;
+    if (lastLen >= 0) toast(`🎲 ${mine ? 'Ton temps' : 'Son temps'} : ${r.d > 0 ? '+' : '−'}${Math.abs(r.d)} s`);
   }
   if (lastStatus && lastStatus !== 'finished' && g.status === 'finished') { const r = resultFor(g); play(r === 'V' ? 'victory' : r === 'D' ? 'defeat' : 'draw'); buzz([60, 60, 60]); }
   // Réactions : bulle à côté du joueur qui a réagi.
@@ -66,7 +72,8 @@ function layout() {
       <button class="red" id="b-resign"><i>⚑</i>Abandon</button>
     </div>
     <div class="reacts" id="reacts">${REACTS.map(e => `<button data-r="${e}">${e}</button>`).join('')}</div>`;
-  board = new Board(root.querySelector('#board'), { orientation: myColor, onMove, onPremove: pm => { premove = pm; drawStatic(); }, onTap });
+  board = new Board(root.querySelector('#board'), { orientation: g.mode === 'racing' ? 'w' : myColor, // course de rois : les deux rois montent, même sens pour tous
+    onMove, onPremove: pm => { premove = pm; drawStatic(); }, onTap });
   root.querySelectorAll('[data-r]').forEach(b => b.onclick = () => {
     if (Date.now() < reactWait || !g) return; reactWait = Date.now() + 1500;
     backend.update(gamePath(g.id), { react: { by: state.user.uid, e: b.dataset.r, at: backend.now() } });
@@ -81,17 +88,18 @@ function layout() {
 
 async function onMove(from, to, promo) {
   if (!canPlay()) return;
-  const pm = prepareMove(g, from, to, promo); if (!pm) return;
-  const c = pm.c; const mv = { san: pm.san };
+  const variant = isVariant(g.mode);
+  const pm = variant ? prepareVariantMove(g, from, to, promo) : prepareMove(g, from, to, promo); if (!pm) return;
+  const view = variant ? { fen: vToFen(pm.pos), vpos: pm.pos } : { fen: pm.c.fen(), vpos: null }; const mv = { san: pm.san };
   if (settings().confirmMove) {
     // Aperçu du coup avant confirmation.
-    board.set({ fen: c.fen(), lastMove: [from, to], movable: null, extraMoves: null });
+    board.set({ ...view, lastMove: [from, to], movable: null, extraMoves: null });
     const ok = await confirmBox(`Jouer ${frSan(mv.san)}${pm.reveal || pm.king ? ' 👑' : ''} ?`, pm.reveal ? 'Ta dame cachée sera révélée.' : pm.king ? 'Ta dame cachée capture le roi !' : '', 'Jouer', 'Annuler');
     if (!ok) { drawStatic(); return; }
   }
   moveSound(mv.san);
   // Affichage immédiat, puis envoi.
-  board.set({ fen: c.fen(), lastMove: [from, to], movable: null, extraMoves: null });
+  board.set({ ...view, lastMove: [from, to], movable: null, extraMoves: null });
   lastLen = g.moves.length + 1;
   const res = await sendMove(() => makeMove(g, from, to, promo));
   if (!res) drawStatic();
@@ -142,9 +150,17 @@ function browse(d) {
   drawStatic();
 }
 
-// Choix du pion dame cachée.
+// Choix secret : pion dame cachée, ou pièce piégée.
 async function onTap(sq) {
-  if (!needsPick(g) || g.hq?.[myColor]) return;
+  const f = pickField(g);
+  if (!needsPick(g) || !f || g[f]?.[myColor]) return;
+  if (f === 'trap') {
+    const p = vState(g).pos.b[(sq.charCodeAt(0) - 97) + (+sq[1] - 1) * 8];
+    if (!p || p.c !== myColor || p.t === 'k') { toast('Touche une de tes pièces (pas le roi)'); return; }
+    const NAMES = { p: 'Le pion', n: 'Le cavalier', b: 'Le fou', r: 'La tour', q: 'La dame' };
+    if (await confirmBox(`${NAMES[p.t]} ${sq} sera ta pièce piégée ?`, 'Si ton adversaire la prend, sa pièce explose aussi (sauf si c\'est son roi). Ton choix ne pourra plus changer.', 'Valider', 'Changer')) await pickHidden(g, sq);
+    return;
+  }
   const p = chessFromMoves(g.moves, g.startFen).get(sq);
   if (!p || p.type !== 'p' || p.color !== myColor) { toast('Touche un de tes pions'); return; }
   if (await confirmBox(`Le pion ${sq} sera ta dame cachée ?`, 'Il joue comme un pion. À tout moment, tu pourras le jouer comme une dame : il sera alors révélé. Ton choix ne pourra plus changer.', 'Valider', 'Changer')) await pickHidden(g, sq);
@@ -169,7 +185,7 @@ function showSending(on) {
 
 // Joue le premove dès que c'est notre tour (s'il est encore légal).
 async function tryPremove() {
-  if (!premove || !canPlay()) return;
+  if (!premove || !canPlay() || isVariant(g.mode)) return;
   const pm = premove; premove = null;
   const c = chessFromMoves(g.moves, g.startFen);
   let mv; try { mv = c.move({ from: pm.from, to: pm.to, promotion: pm.promo || 'q' }); } catch { drawStatic(); return; }
@@ -181,6 +197,15 @@ async function tryPremove() {
 
 // Annonces du mode Dame cachée pour le dernier coup.
 function funToasts(ply) {
+  if (isVariant(g.mode)) {
+    for (const e of vState(g).events.filter(e => e.ply === ply)) {
+      const mine = e.color === myColor;
+      if (e.type === 'trap') toast(mine ? '💣 Boum ! C\'était sa pièce piégée : ta pièce a explosé' : '💣 Boum ! Ta pièce piégée a fait exploser sa pièce');
+      if (e.type === 'trap-safe') toast(mine ? '💣 C\'était sa pièce piégée, mais ton roi est immunisé' : '💣 Sa pièce piégée a été prise par le roi : pas d\'explosion');
+      if (e.type === 'boom') buzz([30, 30, 60]);
+    }
+    return;
+  }
   const ev = replayGame(g.moves, g.hq, g.startFen).events.filter(e => e.ply === ply);
   for (const e of ev) {
     const mine = e.color === myColor;
@@ -195,6 +220,13 @@ function canPlay() {
 
 function captured(color) {
   // Pièces de la couleur `color` qui ont été prises.
+  if (isVariant(g.mode)) {
+    const cnt = b => { const o = { p: 0, n: 0, b: 0, r: 0, q: 0 }; for (const x of b) if (x && x.c === color && x.t !== 'k') o[x.t]++; return o; };
+    const st = cnt(vState(g, []).pos.b), now = cnt(vState(g).pos.b);
+    const set = settings().pieces; let html = ''; let val = 0; const V = { p: 1, n: 3, b: 3, r: 5, q: 9 };
+    for (const t of ['q', 'r', 'b', 'n', 'p']) { const n = Math.max(0, st[t] - now[t]); val += n * V[t]; for (let i = 0; i < Math.min(n, 12); i++) html += `<img src="pieces/${set}/${color}${t.toUpperCase()}.svg" style="width:16px;height:16px;margin-right:-5px;vertical-align:-3px">`; if (n > 12) html += `<small style="display:inline;margin-left:6px">×${n}</small>`; }
+    return { html, val };
+  }
   const start = { p: 8, n: 2, b: 2, r: 2, q: 1 };
   if (g.mode) { const rv = replayGame(g.moves, g.hq, g.startFen).events.filter(e => e.type === 'reveal' && e.color === color).length; start.p -= rv; start.q += rv; }
   const c = chessFromMoves(g.moves, g.startFen); const count = { p: 0, n: 0, b: 0, r: 0, q: 0 };
@@ -223,6 +255,8 @@ function drawStatic() {
   root.querySelector('#me').innerHTML = playerRow(state.user.uid, myColor, true);
   if (viewPly != null && (viewPly >= g.moves.length || g.pause)) viewPly = null;
   const reviewing = viewPly != null;
+  const variant = isVariant(g.mode);
+  if (variant) return drawVariant(reviewing);
   const rep = replayGame(reviewing ? g.moves.slice(0, viewPly) : g.moves, g.hq, g.startFen); const c = rep.c;
   root.querySelector('#bw').classList.toggle('blur', !!g.pause);
   root.querySelector('#bw').classList.toggle('review', reviewing);
@@ -238,14 +272,38 @@ function drawStatic() {
   const fog = g.mode === 'fog' && g.status === 'active' && colorOf(g) ? visibleSquares(c, myColor) : null;
   const hl = g.mode === 'koth' ? Object.fromEntries(HILL.map(q => [q, 'hill'])) : {};
   const lastVis = rep.last && (!fog || fog.includes(rep.last[1])) ? rep.last : null;
-  if (reviewing) board.set({ fog, highlights: hl, fen: c.fen(), lastMove: lastVis, movable: null, premovable: null, premove: null, badges, extraMoves: null, pickMode: false });
-  else board.set({ fog, highlights: hl, fen: c.fen(), lastMove: lastVis, movable: canPlay() ? myColor : null, premovable: canPre ? myColor : null, premove: canPre ? premove : null, badges, extraMoves: extra, pickMode: picking });
+  if (reviewing) board.set({ vpos: null, vmoves: null, fog, highlights: hl, fen: c.fen(), lastMove: lastVis, movable: null, premovable: null, premove: null, badges, extraMoves: null, pickMode: false });
+  else board.set({ vpos: null, vmoves: null, fog, highlights: hl, fen: c.fen(), lastMove: lastVis, movable: canPlay() ? myColor : null, premovable: canPre ? myColor : null, premove: canPre ? premove : null, badges, extraMoves: extra, pickMode: picking });
+  drawRest(reviewing);
+}
+
+// Variantes (moteur maison) : même écran, autre moteur de règles.
+function drawVariant(reviewing) {
+  const all = vState(g); const rep = reviewing ? vState(g, g.moves.slice(0, viewPly)) : all; const p = rep.pos;
+  root.querySelector('#bw').classList.toggle('blur', !!g.pause);
+  root.querySelector('#bw').classList.toggle('review', reviewing);
+  const f = pickField(g);
+  const picking = needsPick(g) && colorOf(g) && !g[f]?.[myColor];
+  premove = null;
+  const badges = {};
+  if (g.mode === 'trap') { const t = needsPick(g) ? g.trap?.[myColor] : (p.trap[myColor] != null ? sqName(p.trap[myColor]) : null); if (t) badges[t] = { text: '💣', color: '#ef4444' }; }
+  const play = canPlay() && !reviewing;
+  const kingSq = p.b.findIndex(x => x && x.t === 'k' && x.c === p.turn);
+  const vpos = { b: p.b, turn: p.turn, checkSq: kingSq >= 0 && vInCheck(p, p.turn, g.mode) ? sqName(kingSq) : null };
+  const vmoves = play ? vLegalMoves(p, g.mode).map(m => ({ from: sqName(m.from), to: sqName(m.to), promotion: !!m.promo })) : null;
+  board.set({ fog: null, highlights: {}, fen: vToFen(p), vpos, vmoves, vpromoKing: g.mode === 'antichess', lastMove: rep.last, movable: play ? myColor : null, premovable: null, premove: null, badges, extraMoves: null, pickMode: picking });
+  drawRest(reviewing);
+}
+
+function drawRest(reviewing) {
+  const opp = opponentOf(g);
 
   // Liste des coups.
   // Coups blancs sur fond blanc, coups noirs sur fond noir ; le coup affiché est entouré.
   const shown = reviewing ? viewPly : g.moves.length;
   let ml = '';
-  g.moves.forEach((m, i) => { if (i % 2 === 0) ml += `<span class="n">${i / 2 + 1}.</span>`; const hidden = g.mode === 'fog' && g.status === 'active' && (i % 2 === 0 ? 'w' : 'b') !== myColor; const t = hidden ? '?' : frSan(moveText(m)) + (m.includes(':') ? '👑' : ''); ml += `<span class="mvw ${i % 2 === 0 ? 'w' : 'b'}${i === shown - 1 ? ' cur' : ''}" data-v="${i + 1}">${t}</span>`; });
+  const cols = moveColors(g); let num = 0;
+  g.moves.forEach((m, i) => { const col = cols[i] || (i % 2 === 0 ? 'w' : 'b'); if (col === 'w' && (i === 0 || cols[i - 1] !== 'w')) ml += `<span class="n">${++num}.</span>`; else if (i === 0) ml += `<span class="n">1…</span>`; const hidden = g.mode === 'fog' && g.status === 'active' && col !== myColor; const t = hidden ? '?' : frSan(moveText(m)) + (m.includes(':') ? '👑' : ''); ml += `<span class="mvw ${col}${i === shown - 1 ? ' cur' : ''}" data-v="${i + 1}">${t}</span>`; });
   const mEl = root.querySelector('#moves'); mEl.innerHTML = ml || '<span style="opacity:.6">Les blancs commencent</span>';
   mEl.querySelectorAll('[data-v]').forEach(x => x.onclick = () => { if (g.pause) return; const v = +x.dataset.v; viewPly = v >= g.moves.length ? null : v; drawStatic(); });
   const curEl = mEl.querySelector('.cur'); if (curEl && reviewing) curEl.scrollIntoView({ block: 'nearest', inline: 'center' }); else mEl.scrollLeft = mEl.scrollWidth;
@@ -260,11 +318,15 @@ function drawStatic() {
     b = g.createdBy === me ? `<div class="banner"><div class="t">⏳ En attente que ${esc(nameOf(opp, g))} rejoigne la partie…</div><button class="no" id="cancel">Annuler</button></div>`
       : `<div class="banner"><div class="t">${esc(nameOf(opp, g))} t'invite à jouer</div><button id="acc">Rejoindre</button><button class="no" id="dec">Refuser</button></div>`;
   } else if (g.status === 'declined') b = `<div class="banner"><div class="t">Invitation annulée ou refusée.</div></div>`;
-  else if (needsPick(g)) {
+  else if (needsPick(g) && g.mode === 'trap') {
+    b = g.trap?.[myColor] ? `<div class="turn wait">💣 En attente que ${esc(nameOf(opp, g))} choisisse sa pièce piégée…</div>`
+      : `<div class="banner"><div class="t">💣 Touche la pièce qui sera <b>piégée</b> (pas le roi). ${esc(nameOf(opp, g))} ne saura pas laquelle.</div></div>`;
+  } else if (needsPick(g)) {
     b = g.hq?.[myColor] ? `<div class="turn wait">👑 En attente que ${esc(nameOf(opp, g))} choisisse sa dame cachée…</div>`
       : `<div class="banner"><div class="t">👑 Touche le pion qui sera ta <b>dame cachée</b>. ${esc(nameOf(opp, g))} ne saura pas lequel.</div></div>`;
   } else if (g.status === 'active') {
-    if (!g.pause) b += canPlay() || (turnOf(g) === myColor) ? `<div class="turn">À toi de jouer !</div>` : `<div class="turn wait">Au tour de ${esc(nameOf(opp, g))}…</div>`;
+    const second = g.mode === 'marseillais' && g.moves.length && moveColors(g).slice(-1)[0] === turnOf(g);
+    if (!g.pause) b += canPlay() || (turnOf(g) === myColor) ? `<div class="turn">${second ? '⚡ À toi : ton 2e coup !' : 'À toi de jouer !'}</div>` : `<div class="turn wait">Au tour de ${esc(nameOf(opp, g))}${second ? ' (2e coup)' : ''}…</div>`;
     if (g.drawOffer && g.drawOffer !== me) b += `<div class="banner"><div class="t">½ ${esc(nameOf(opp, g))} propose la nulle</div><button data-ans="draw-y">Accepter</button><button class="no" data-ans="draw-n">Refuser</button></div>`;
     if (g.drawOffer === me) b += `<div class="banner"><div class="t">½ Nulle proposée, en attente…</div></div>`;
     if (g.undoReq && g.undoReq !== me) b += `<div class="banner"><div class="t">↶ ${esc(nameOf(opp, g))} demande d'annuler son coup</div><button data-ans="undo-y">Accepter</button><button class="no" data-ans="undo-n">Refuser</button></div>`;
@@ -281,7 +343,7 @@ function drawStatic() {
 
   // Boutons.
   const active = g.status === 'active';
-  const myMoves = g.moves.filter((_, i) => (i % 2 === 0 ? 'w' : 'b') === myColor).length;
+  const myMoves = moveColors(g).filter(c => c === myColor).length;
   root.querySelector('#b-pause').disabled = !active || !!g.pause;
   root.querySelector('#b-pause').style.display = g.tc?.perMove ? 'none' : ''; // pas de pause en partie longue
   root.querySelector('#b-undo').disabled = !active || !!g.pause || !myMoves || !!g.undoReq;
@@ -370,7 +432,7 @@ function showEnd() {
   const emoji = winnerUid ? (g.emojis?.[winnerUid] || (winnerUid === state.user.uid ? state.profile.emoji : profileOf(winnerUid)?.emoji) || '😎') : '🤝';
   const oppRematch = g.rematchId && state.games.find(x => x.id === g.rematchId && x.createdBy !== state.user.uid);
   const oppCol = myColor === 'w' ? 'b' : 'w';
-  const hqInfo = g.mode === 'hidden-queen' && g.hq?.[oppCol] ? `<p style="margin-top:-4px">👑 Sa dame cachée était le pion ${g.hq[oppCol]} · la tienne : ${g.hq[myColor] || '—'}</p>` : '';
+  const hqInfo = g.mode === 'trap' && g.trap?.[oppCol] ? `<p style="margin-top:-4px">💣 Sa pièce piégée était en ${g.trap[oppCol]} au départ · la tienne : ${g.trap[myColor] || '—'}</p>` : g.mode === 'hidden-queen' && g.hq?.[oppCol] ? `<p style="margin-top:-4px">👑 Sa dame cachée était le pion ${g.hq[oppCol]} · la tienne : ${g.hq[myColor] || '—'}</p>` : '';
   const m = openModal(`<div style="font-size:64px;line-height:1.1">${emoji}</div><h2>${title}</h2><p>${reason}${r === 'D' ? ` · ${esc(nameOf(opp, g))} te nargue` : ''}</p>${hqInfo}
     <button class="btn" data-act="rematch">${oppRematch ? '🔁 Rejoindre la revanche' : '🔁 Revanche'}</button>
     ${g.mode || g.moves.length < 2 ? '' : '<div id="rvbox"></div><button class="btn green" data-act="analyse">🔍 Voir l\'analyse coup par coup</button>'}

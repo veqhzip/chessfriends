@@ -1,6 +1,15 @@
 // Partage d'une partie : image de la position finale + PGN + lien Lichess, via le menu de partage du téléphone.
 import { state, settings, nameOf, toast } from '../state.js';
-import { chessFromMoves, moveText, resultFor, FUN_BY_ID } from '../chess/game.js';
+import { chessFromMoves, moveText, resultFor, FUN_BY_ID, isVariant, vState, moveColors } from '../chess/game.js';
+import { toFen as vToFen } from '../chess/variants.js';
+
+// Nom des variantes sur Lichess (pour l'analyse et le PGN).
+const LICHESS = { atomic: ['atomic', 'Atomic'], antichess: ['antichess', 'Antichess'], racing: ['racingKings', 'Racing Kings'], horde: ['horde', 'Horde'] };
+const finalFen = g => (isVariant(g.mode) ? vToFen(vState(g).pos) : chessFromMoves(g.moves, g.startFen).fen());
+function pieceGetter(g) {
+  if (!isVariant(g.mode)) { const c = chessFromMoves(g.moves, g.startFen); return sq => c.get(sq); }
+  const b = vState(g).pos.b; return sq => { const x = b[FILES.indexOf(sq[0]) + (+sq[1] - 1) * 8]; return x ? { type: x.t, color: x.c } : null; };
+}
 
 const FILES = 'abcdefgh';
 
@@ -12,9 +21,10 @@ export function pgnOf(g) {
     ['Date', `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`],
     ['White', nameOf(g.white, g)], ['Black', nameOf(g.black, g)], ['Result', res], ['TimeControl', g.tc?.label || ''],
   ];
+  if (LICHESS[g.mode]) head.push(['Variant', LICHESS[g.mode][1]]);
   if (g.startFen) head.push(['SetUp', '1'], ['FEN', g.startFen]);
-  let mv = '';
-  g.moves.forEach((m, i) => { if (i % 2 === 0) mv += `${i / 2 + 1}. `; mv += moveText(m) + ' '; });
+  let mv = ''; const cols = moveColors(g); let n = 0;
+  g.moves.forEach((m, i) => { if (cols[i] === 'w' && (i === 0 || cols[i - 1] !== 'w')) mv += `${++n}. `; mv += moveText(m) + ' '; });
   return head.map(([k, v]) => `[${k} "${v}"]`).join('\n') + '\n\n' + mv + res;
 }
 
@@ -22,7 +32,7 @@ function loadImg(src) { return new Promise(res => { const im = new Image(); im.o
 
 // Image PNG de la position finale avec les noms et le résultat.
 export async function positionPng(g) {
-  const c = chessFromMoves(g.moves, g.startFen);
+  const pieceAt = pieceGetter(g);
   const css = getComputedStyle(document.body);
   const light = css.getPropertyValue('--sq-light').trim() || '#e8edf9', dark = css.getPropertyValue('--sq-dark').trim() || '#4f7cd9';
   const S = 100, H = 110, cv = document.createElement('canvas'); cv.width = 8 * S; cv.height = 8 * S + H;
@@ -41,7 +51,7 @@ export async function positionPng(g) {
     const file = orient === 'w' ? fx : 7 - fx, rank = orient === 'w' ? 8 - ry : ry + 1;
     x.fillStyle = (file + rank) % 2 === 0 ? dark : light;
     x.fillRect(fx * S, H + ry * S, S, S);
-    const p = c.get(FILES[file] + rank);
+    const p = pieceAt(FILES[file] + rank);
     if (p) { const im = await loadImg(`pieces/${set}/${p.color}${p.type.toUpperCase()}.svg`); if (im) x.drawImage(im, fx * S + 4, H + ry * S + 4, S - 8, S - 8); }
   }
   void opp; void r;
@@ -50,8 +60,8 @@ export async function positionPng(g) {
 
 export async function shareGame(g) {
   const pgn = pgnOf(g);
-  const fen = chessFromMoves(g.moves, g.startFen).fen();
-  const link = `https://lichess.org/analysis/standard/${fen.replace(/ /g, '_')}`;
+  const fen = finalFen(g);
+  const link = `https://lichess.org/analysis/${LICHESS[g.mode]?.[0] || 'standard'}/${fen.replace(/ /g, '_')}`;
   const text = `♟ ${nameOf(g.white, g)} vs ${nameOf(g.black, g)} sur ChessFriends\nPosition finale sur Lichess : ${link}\n\n${pgn}`;
   try {
     const blob = await positionPng(g);

@@ -1,6 +1,8 @@
 import { Chess } from '../lib/chess.js';
 import { backend } from '../backend/index.js';
 import { state, TIME_CONTROLS, nameOf } from '../state.js';
+import { isVariant, startFenFor, vReplay, vResult, legalMoves as vLegal, apply as vApply, sanOf as vSan, tokenOf as vToken, sqName, toFen as vToFen } from './variants.js';
+export { isVariant };
 
 const now = () => backend.now();
 export const gamePath = id => `games/${id}`;
@@ -12,7 +14,16 @@ export const FUN_MODES = [
   { id: 'three-check', name: '3 échecs', icon: '➕', desc: 'Le premier qui met 3 fois le roi adverse en échec gagne. Le mat gagne aussi.' },
   { id: 'koth', name: 'Roi de la colline', icon: '⛰️', desc: 'Amène ton roi sur une des 4 cases du centre (d4, e4, d5, e5) pour gagner. Le mat gagne aussi.' },
   { id: 'fog', name: 'Brouillard de guerre', icon: '🌫️', desc: 'Tu ne vois que les cases que tes pièces contrôlent ou où elles peuvent aller. Le reste de l\'échiquier est caché.' },
+  { id: 'atomic', name: 'Atomique', icon: '💥', desc: 'Chaque prise fait exploser la pièce qui prend, la pièce prise et toutes les pièces autour (sauf les pions). Fais sauter le roi adverse pour gagner ! Ton roi ne peut pas prendre.' },
+  { id: 'antichess', name: 'Qui perd gagne', icon: '🙃', desc: 'Prendre est obligatoire. Le roi est une pièce comme les autres (pas d\'échec). Le premier qui n\'a plus de pièces, ou qui ne peut plus jouer, gagne.' },
+  { id: 'racing', name: 'Course de rois', icon: '🏁', desc: 'Le premier roi qui atteint la 8e rangée gagne. Interdit de mettre en échec. Si les blancs arrivent, les noirs ont un dernier coup pour arriver aussi (nulle).' },
+  { id: 'horde', name: 'Horde', icon: '🐜', desc: 'Les blancs ont 36 pions et pas de roi ! Les blancs gagnent par mat, les noirs en détruisant toute la horde. Les pions de la 1re rangée peuvent avancer de 2 cases.' },
+  { id: 'marseillais', name: 'Double coup', icon: '⚡', desc: 'Chacun joue 2 coups d\'affilée (les blancs ne jouent qu\'un coup au tout premier tour). Si ton 1er coup met en échec, ton tour s\'arrête.' },
+  { id: 'trap', name: 'Pièce piégée', icon: '💣', desc: 'Chacun choisit en secret une de ses pièces (pas le roi). Celui qui la prend perd aussi la pièce qui a pris ! Seul le roi peut la prendre sans risque.' },
+  { id: 'mystery', name: 'Pièces mystères', icon: '🎲', desc: 'Les pièces derrière les pions sont tirées au hasard (jusqu\'à 2 dames, 3 cavaliers…), pareil pour les deux camps. Pas de roque.' },
+  { id: 'roulette', name: 'Blitz roulette', icon: '⏱️', desc: 'Échecs normaux, mais après chaque coup ton temps restant change au hasard : de 10 s de malus à 10 s de bonus. Il faut une cadence avec pendule.' },
 ];
+export const needsTimer = mode => mode === 'roulette';
 export const HILL = ['d4', 'e4', 'd5', 'e5'];
 
 // Nombre d'échecs donnés par chaque camp (mode 3 échecs).
@@ -168,13 +179,15 @@ export async function createGame(oppUid, tcId, { rematchOf = null, whiteUid = nu
     game.mode = mode;
     if (mode === 'hidden-queen') game.hq = { w: null, b: null };
     if (mode === 'chess960') { game.startFen = random960(); game.fen = game.startFen; }
+    if (isVariant(mode)) { game.startFen = startFenFor(mode); game.fen = game.startFen; game.turn = 'w'; }
+    if (mode === 'trap') game.trap = { w: null, b: null };
   }
   return backend.add('games', game);
 }
 
 export async function acceptGame(g) {
   await backend.update(gamePath(g.id), {
-    status: 'active', startedAt: now(), turnStart: g.mode === 'hidden-queen' ? null : now(),
+    status: 'active', startedAt: now(), turnStart: pickField(g) ? null : now(),
     [`names.${state.user.uid}`]: state.profile.pseudo, [`emojis.${state.user.uid}`]: state.profile.emoji || '😎',
   });
 }
@@ -182,16 +195,20 @@ export const declineGame = g => backend.update(gamePath(g.id), { status: 'declin
 
 export const colorOf = (g, uid = state.user.uid) => (g.white === uid ? 'w' : g.black === uid ? 'b' : null);
 export const opponentOf = (g, uid = state.user.uid) => g.players.find(p => p !== uid);
-export const turnOf = g => (g.moves.length % 2 === 0 ? 'w' : 'b');
-export const needsPick = g => g.mode === 'hidden-queen' && g.status === 'active' && !(g.hq?.w && g.hq?.b);
+export const turnOf = g => g.turn || (g.moves.length % 2 === 0 ? 'w' : 'b');
+export const pickField = g => (g.mode === 'hidden-queen' ? 'hq' : g.mode === 'trap' ? 'trap' : null);
+export const needsPick = g => { const f = pickField(g); return !!f && g.status === 'active' && !(g[f]?.w && g[f]?.b); };
 export const isMyTurn = g => g.status === 'active' && !g.pause && !needsPick(g) && turnOf(g) === colorOf(g);
 
 // Choix secret du pion dame cachée. La pendule démarre quand les deux ont choisi.
 export async function pickHidden(g, sq) {
-  const col = colorOf(g); if (!col || g.hq?.[col]) return;
-  const patch = { [`hq.${col}`]: sq };
-  if (g.hq?.[other(col)]) patch.turnStart = now();
-  await backend.update(gamePath(g.id), patch);
+  const col = colorOf(g); const f = pickField(g); if (!col || !f || g[f]?.[col]) return;
+  await backend.transact(gamePath(g.id), doc => {
+    if (!doc || doc[f]?.[col]) return null;
+    const patch = { [`${f}.${col}`]: sq };
+    if (doc[f]?.[other(col)]) patch.turnStart = now(); // les deux ont choisi : la pendule démarre
+    return patch;
+  });
 }
 
 // Temps restant d'une couleur à l'instant t.
@@ -240,30 +257,78 @@ export function prepareMove(g, from, to, promotion = 'q') {
   return { token: `R:${from}${to}|${rm.san}`, san: rm.san, c, color: col, reveal: true };
 }
 
+// Rejoue une partie de variante (moteur variants.js).
+const vCache = new Map();
+export function vState(g, moves = g.moves) {
+  const k = `${g.mode}|${g.startFen}|${g.trap?.w || ''}${g.trap?.b || ''}|${moves.join(',')}`;
+  let r = vCache.get(k);
+  if (!r) { r = vReplay(g.mode, g.startFen, moves, g.trap); vCache.set(k, r); if (vCache.size > 40) vCache.delete(vCache.keys().next().value); }
+  return r;
+}
+// Couleur qui a joué chaque coup (le Double coup ne suit pas l'alternance blanc/noir).
+export const moveColors = g => (isVariant(g.mode) ? vState(g).colors : g.moves.map((_, i) => (i % 2 === 0 ? 'w' : 'b')));
+
+// Prépare un coup de variante sans l'envoyer.
+export function prepareVariantMove(g, from, to, promotion = 'q') {
+  const rep = vState(g); const p = rep.pos;
+  const cands = vLegal(p, g.mode).filter(x => sqName(x.from) === from && sqName(x.to) === to);
+  const m = cands.find(x => !x.promo || x.promo === promotion) || null; if (!m) return null;
+  const after = vApply(p, m, g.mode); const san = vSan(p, m, g.mode, after);
+  return { token: vToken(m, san), san, pos: after, color: p.turn, events: after.events };
+}
+
+// Écriture vérifiée sur le serveur (transaction) : le coup est soit bien enregistré, soit refusé — jamais « perdu ».
+async function commitMove(g, moves, token, patch) {
+  let already = false;
+  const res = await backend.transact(gamePath(g.id), doc => {
+    const dm = (doc && doc.moves) || [];
+    if (dm.length === moves.length && dm[dm.length - 1] === token) { already = true; return null; } // déjà envoyé (réponse perdue)
+    if (!doc || doc.status !== 'active' || doc.pause || dm.length !== g.moves.length) return null;
+    return patch;
+  });
+  return !!(res || already);
+}
+
+function clockPatch(g, color, t, turnPasses, patch) {
+  if (!g.tc.base) return true;
+  const left = remaining(g, color, t);
+  if (left <= 0) return false;
+  let v = !turnPasses ? left : g.tc.perMove ? g.tc.base : left + (g.tc.inc || 0); // partie longue : le temps repart à chaque coup ; sinon ajout par coup
+  if (g.mode === 'roulette' && turnPasses && !g.tc.perMove) {
+    const dd = (Math.floor(Math.random() * 10) + 1) * (Math.random() < .5 ? -1 : 1); // -10 à +10 s (jamais 0)
+    v = Math.max(1000, v + dd * 1000);
+    patch.roulette = { color, d: dd, ply: g.moves.length };
+  }
+  patch[`clocks.${color}`] = v;
+  return true;
+}
+
+async function makeVariantMove(g, from, to, promotion) {
+  const pm = prepareVariantMove(g, from, to, promotion); if (!pm) return null;
+  const t = now(); const color = pm.color;
+  const moves = [...g.moves, pm.token];
+  const rep = vState(g, moves);
+  const patch = { moves, fen: vToFen(rep.pos), turn: rep.pos.turn, lastMoveAt: t, drawOffer: null, undoReq: null };
+  if (!clockPatch(g, color, t, rep.pos.turn !== color, patch)) { await finish(g, { winner: color === 'w' ? 'b' : 'w', reason: 'temps écoulé' }); return null; }
+  patch.turnStart = t;
+  const end = vResult(rep.pos, g.mode, rep.repetition);
+  if (end) Object.assign(patch, { status: 'finished', result: end, finishedAt: t, turnStart: null });
+  return (await commitMove(g, moves, pm.token, patch)) ? pm : null;
+}
+
 export async function makeMove(g, from, to, promotion = 'q') {
+  if (isVariant(g.mode)) return makeVariantMove(g, from, to, promotion);
   const pm = prepareMove(g, from, to, promotion); if (!pm) return null;
   const { c, color } = pm;
   const t = now();
   const moves = [...g.moves, pm.token];
   const patch = { moves, fen: c.fen(), lastMoveAt: t, drawOffer: null, undoReq: null };
-  if (g.tc.base) {
-    const left = remaining(g, color, t);
-    if (left <= 0) { await finish(g, { winner: color === 'w' ? 'b' : 'w', reason: 'temps écoulé' }); return null; }
-    patch[`clocks.${color}`] = g.tc.perMove ? g.tc.base : left + (g.tc.inc || 0); // partie longue : le temps repart à chaque coup ; sinon ajout par coup
-  }
+  if (!clockPatch(g, color, t, true, patch)) { await finish(g, { winner: color === 'w' ? 'b' : 'w', reason: 'temps écoulé' }); return null; }
   patch.turnStart = t;
   let end = pm.king ? { winner: color, reason: 'roi capturé' } : g.mode === 'hidden-queen' ? funEnd(c, replayGame(moves, g.hq, g.startFen).hq) : endInfo(c);
   if (!end) end = modeWin(g, moves, c, color);
   if (end) Object.assign(patch, { status: 'finished', result: end, finishedAt: t, turnStart: null });
-  // Écriture vérifiée sur le serveur (transaction) : le coup est soit bien enregistré, soit refusé — jamais « perdu ».
-  let already = false;
-  const res = await backend.transact(gamePath(g.id), doc => {
-    const dm = (doc && doc.moves) || [];
-    if (dm.length === moves.length && dm[dm.length - 1] === pm.token) { already = true; return null; } // déjà envoyé (réponse perdue)
-    if (!doc || doc.status !== 'active' || doc.pause || dm.length !== g.moves.length) return null;
-    return patch;
-  });
-  return res || already ? pm : null;
+  return (await commitMove(g, moves, pm.token, patch)) ? pm : null;
 }
 
 export async function finish(g, result) {
@@ -299,10 +364,19 @@ export const requestUndo = g => backend.update(gamePath(g.id), { undoReq: state.
 export async function answerUndo(g, yes) {
   if (!yes) return backend.update(gamePath(g.id), { undoReq: null });
   const req = g.undoReq; const reqColor = colorOf(g, req);
-  const moves = [...g.moves];
-  const lastMover = moves.length % 2 === 1 ? 'w' : 'b';
-  moves.splice(-(lastMover === reqColor ? 1 : 2));
-  const patch = { moves, fen: chessFromMoves(moves, g.startFen).fen(), undoReq: null, drawOffer: null, turnStart: now() };
+  let moves = [...g.moves]; const patch = { undoReq: null, drawOffer: null, turnStart: now() };
+  if (isVariant(g.mode)) {
+    // On revient au début du dernier tour du demandeur (au Double coup, ses 2 coups sont annulés).
+    const cols = vState(g).colors; let n = -1;
+    for (let i = cols.length - 1; i >= 0; i--) if (cols[i] === reqColor && (i === 0 || cols[i - 1] !== cols[i])) { n = i; break; }
+    if (n < 0) return backend.update(gamePath(g.id), { undoReq: null });
+    moves = moves.slice(0, n);
+    const rep = vState(g, moves); Object.assign(patch, { moves, fen: vToFen(rep.pos), turn: rep.pos.turn });
+  } else {
+    const lastMover = moves.length % 2 === 1 ? 'w' : 'b';
+    moves.splice(-(lastMover === reqColor ? 1 : 2));
+    Object.assign(patch, { moves, fen: chessFromMoves(moves, g.startFen).fen() });
+  }
   // On garde les temps restants tels quels, on fige seulement le temps du joueur qui jouait.
   if (g.tc.base) { const tc = turnOf(g); patch[`clocks.${tc}`] = remaining(g, tc); }
   await backend.update(gamePath(g.id), patch);

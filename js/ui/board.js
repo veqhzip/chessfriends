@@ -46,8 +46,11 @@ export class Board {
   }
 
   // Pendant le tour adverse (premove), on calcule les coups comme si c'était à nous de jouer.
-  isPremoving() { const { premovable, fen } = this.state; return !!premovable && fen.split(' ')[1] !== premovable; }
+  isPremoving() { const { premovable, fen, vpos } = this.state; return !vpos && !!premovable && fen.split(' ')[1] !== premovable; }
+  // Variantes : la position et les coups légaux sont fournis par l'écran (moteur variants.js).
+  vPiece(sq) { const x = this.state.vpos.b[FILES.indexOf(sq[0]) + (+sq[1] - 1) * 8]; return x ? { type: x.t, color: x.c } : null; }
   legalFrom(sq) {
+    if (this.state.vpos) { const seen = new Set(); return (this.state.vmoves || []).filter(m => m.from === sq && !seen.has(m.to) && seen.add(m.to)); }
     let fen = this.state.fen;
     if (this.isPremoving()) return premoveDests(fen, sq);
     let ms; try { ms = new Chess(fen).moves({ square: sq, verbose: true }); } catch { ms = []; }
@@ -56,7 +59,8 @@ export class Board {
     return ms;
   }
   canMove(sq) {
-    const { movable, premovable, fen } = this.state;
+    const { movable, premovable, fen, vpos } = this.state;
+    if (vpos) { const p = this.vPiece(sq); return !!movable && !!p && p.color === movable && vpos.turn === movable; }
     const c = new Chess(fen); const p = c.get(sq);
     if (movable) return p && p.color === movable && c.turn() === movable;
     if (this.isPremoving()) return p && p.color === premovable;
@@ -98,7 +102,7 @@ export class Board {
   async tryMove(from, to) {
     const mv = this.dests.find(m => m.to === to);
     let promo = 'q';
-    if (mv && mv.promotion) promo = settings().autoQueen ? 'q' : await this.askPromotion(this.state.movable || this.state.premovable);
+    if (mv && mv.promotion) promo = settings().autoQueen ? 'q' : await this.askPromotion(this.state.movable || this.state.premovable, !!this.state.vpromoKing);
     const pre = this.isPremoving();
     this.selected = null; this.dests = null;
     if (pre) { if (this.opts.onPremove) this.opts.onPremove({ from, to, promo }); }
@@ -106,11 +110,11 @@ export class Board {
     this.render();
   }
 
-  askPromotion(color) {
+  askPromotion(color, withKing = false) {
     return new Promise(res => {
       const set = settings().pieces;
       const m = document.createElement('div'); m.className = 'promo';
-      m.innerHTML = '<div class="promo-box"><b>Promotion</b><div>' + ['q', 'r', 'b', 'n'].map(p => `<button data-p="${p}"><img src="pieces/${set}/${color}${p.toUpperCase()}.svg"></button>`).join('') + '</div></div>';
+      m.innerHTML = '<div class="promo-box"><b>Promotion</b><div>' + ['q', 'r', 'b', 'n', ...(withKing ? ['k'] : [])].map(p => `<button data-p="${p}"><img src="pieces/${set}/${color}${p.toUpperCase()}.svg"></button>`).join('') + '</div></div>';
       m.onclick = e => { const b = e.target.closest('button'); if (b) { m.remove(); res(b.dataset.p); } };
       document.body.appendChild(m);
     });
@@ -118,7 +122,9 @@ export class Board {
 
   render() {
     const s = settings(); const st = this.state || {};
-    const c = new Chess(st.fen || undefined);
+    const vp = st.vpos || null;
+    const c = vp ? null : new Chess(st.fen || undefined);
+    const get = sq => (vp ? this.vPiece(sq) : c.get(sq));
     const set = s.pieces;
     const dests = this.selected && s.showMoves ? this.dests || [] : [];
     let html = '';
@@ -131,12 +137,12 @@ export class Board {
       if (this.selected === sq) cls.push('sel');
       if (st.highlights?.[sq]) cls.push(st.highlights[sq]);
       if (st.premove && (st.premove.from === sq || st.premove.to === sq)) cls.push('pre');
-      let p = c.get(sq);
+      let p = get(sq);
       const fogged = st.fog && !st.fog.includes(sq);
       if (fogged) { cls.push('fog'); p = null; }
       if (st.premove && st.premove.from === sq) p = null; // la pièce « part » déjà visuellement
-      if (st.premove && st.premove.to === sq) p = c.get(st.premove.from) || p;
-      if (p && p.type === 'k' && c.inCheck() && p.color === c.turn()) cls.push('check');
+      if (st.premove && st.premove.to === sq) p = get(st.premove.from) || p;
+      if (vp ? vp.checkSq === sq : p && p.type === 'k' && c.inCheck() && p.color === c.turn()) cls.push('check');
       const d = dests.find(m => m.to === sq);
       let inner = p ? `<img draggable="false" src="pieces/${set}/${p.color}${p.type.toUpperCase()}.svg" alt="">` : '';
       if (d) inner += `<i class="${p ? 'ring' : 'dot'}"></i>`;
@@ -153,7 +159,9 @@ export class Board {
     const prev = this.prevFen; this.prevFen = st.fen;
     if (prev && st.fen && prev !== st.fen && st.lastMove && !this.noAnim && s.animate !== false) {
       const [from, to] = st.lastMove;
-      let ok = false; try { const pc = new Chess(prev); const a = pc.get(from); ok = !!a && a.color === pc.turn(); } catch {}
+      let ok = false;
+      if (vp) ok = !!(this.prevB && this.prevB[FILES.indexOf(from[0]) + (+from[1] - 1) * 8]);
+      else try { const pc = new Chess(prev); const a = pc.get(from); ok = !!a && a.color === pc.turn(); } catch {}
       const img = ok && this.el.querySelector(`[data-sq="${to}"] img`);
       if (img) {
         const size = this.el.clientWidth / 8; const sgn = this.orientation === 'w' ? 1 : -1;
@@ -164,7 +172,7 @@ export class Board {
         setTimeout(() => { img.style.zIndex = ''; img.style.transition = ''; }, 380);
       }
     }
-    this.noAnim = false;
+    this.noAnim = false; this.prevB = vp ? vp.b : null;
   }
 }
 

@@ -88,7 +88,7 @@ export function newGameDialog(preselect) {
     <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:5px">${[0, 1000, 2000, 5000, 10000].map(v => `<button class="opt ${v === inc ? 'on' : ''}" style="margin:0;justify-content:center;padding:9px 2px;font-size:13px" data-act="inc" data-v="${v}">${v ? '+' + v / 1000 + ' s' : 'Aucun'}</button>`).join('')}</div>` : ''}
     <div style="text-align:left;font-weight:800;font-size:13px;margin:10px 0 6px;color:var(--muted)">MODE</div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px"><button class="opt ${!fun ? 'on' : ''}" style="margin:0;justify-content:center" data-act="normal">♟️ Normal</button><button class="opt ${fun ? 'on' : ''}" style="margin:0;justify-content:center" data-act="fun">🎉 Fun</button></div>
-    ${fun ? FUN_MODES.map(f => `<button class="opt ${mode === f.id ? 'on' : ''}" data-act="mode" data-id="${f.id}" style="margin-top:6px;align-items:flex-start;text-align:left"><span style="font-size:26px">${f.icon}</span><span><b>${f.name}</b><small style="display:block;font-weight:600;opacity:.75;font-size:12px;line-height:1.3">${f.desc}</small></span></button>`).join('') + '<div style="font-size:12px;color:var(--muted);margin-top:4px">D\'autres modes arrivent bientôt. Score Fun séparé.</div>' : ''}
+    ${fun ? FUN_MODES.map(f => `<button class="opt ${mode === f.id ? 'on' : ''}" data-act="mode" data-id="${f.id}" style="margin-top:6px;align-items:flex-start;text-align:left"><span style="font-size:26px">${f.icon}</span><span><b>${f.name}</b><small style="display:block;font-weight:600;opacity:.75;font-size:12px;line-height:1.3">${f.desc}</small></span></button>`).join('') + '<div style="font-size:12px;color:var(--muted);margin-top:4px">Score Fun séparé du score normal.</div>' : ''}
     <button class="btn" data-act="go" style="margin-top:14px">Lancer l'invitation</button>`;
   const m = openModal(body(), {
     onClick: async (act, b, close) => {
@@ -99,6 +99,8 @@ export function newGameDialog(preselect) {
       if (act === 'fun') { fun = true; mode = mode || FUN_MODES[0].id; }
       if (act === 'mode') mode = b.dataset.id;
       if (act === 'go') {
+        const T = TIME_CONTROLS.find(t => t.id === tc);
+        if (fun && mode === 'roulette' && (!T?.base || T.perMove)) { toast('⏱️ Blitz roulette : choisis une cadence avec pendule (pas illimité ni partie longue)'); return; }
         b.disabled = true;
         const id = await createGame(opp, tc, { mode: fun ? mode : null, inc });
         close(); toast(`Invitation envoyée à ${profileOf(opp)?.pseudo || 'ton pote'} !`);
