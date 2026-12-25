@@ -1,7 +1,7 @@
 // Service worker ChessFriends (fichier généré par tools/build_sw.py — ne pas modifier sw.js à la main).
 // Code de l'appli : gardé sur le téléphone et servi instantanément ; une nouvelle version est téléchargée
 // en arrière-plan puis appliquée. Moteur, pièces, sons, icônes et Firebase : téléchargés une seule fois.
-const VERSION = '887479c1b402';
+const VERSION = '9c94965b4f1e';
 const CODE = 'cf-code-' + VERSION;
 const ASSETS = 'cf-assets-v1';
 const PRECACHE = [
