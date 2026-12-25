@@ -43,3 +43,7 @@ Remplace les fichiers modifiés sur GitHub (**Add file**, puis **Upload files**)
 - Moteur d'analyse : Stockfish 18 (GPL v3), dans le dossier `engine/`.
 - Règles des échecs : chess.js (BSD-2).
 - Pièces : jeux libres de Lichess. Staunty, Cardinal, Maestro, California, Horsey et Anarcandy sont sous CC BY-NC-SA 4.0 (usage non commercial). Classique (cburnett) et Merida sont sous GPL. Pixel est sous AGPL. Chessnut est sous Apache 2.0. Fantasy est sous MIT. Alpha est gratuit pour un usage personnel. ChessFriends est un projet entre amis, non commercial, ce qui respecte ces licences.
+
+## Mise en ligne (important)
+Avant chaque mise en ligne : `python3 tools/build_sw.py` (génère `sw.js` avec la liste des fichiers et une nouvelle version).
+Sans ça, les téléphones gardent l'ancienne version de l'appli. Pense aussi à augmenter `APP_VERSION` dans `js/state.js`.
