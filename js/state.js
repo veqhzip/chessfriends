@@ -1,4 +1,4 @@
-export const APP_VERSION = 36;
+export const APP_VERSION = 37;
 import { backend } from './backend/index.js';
 
 export const DEFAULT_SETTINGS = {
@@ -48,6 +48,8 @@ export function applyTheme() {
   r.setProperty('--bg', t.bg); r.setProperty('--bg-end', t.bgEnd); r.setProperty('--bg-start', t.bgStart); r.setProperty('--nav', t.nav); r.setProperty('--sq-light', t.light);
   r.setProperty('--sq-dark', t.dark); r.setProperty('--ink', t.ink); r.setProperty('--chip', t.chip);
   document.querySelector('meta[name=theme-color]')?.setAttribute('content', t.nav);
+  // Gardé sur le téléphone pour afficher les bonnes couleurs dès l'ouverture (avant même le chargement de l'appli).
+  try { localStorage.setItem('cf_theme', JSON.stringify({ bg: t.bg, 'bg-end': t.bgEnd, 'bg-start': t.bgStart, nav: t.nav, 'sq-light': t.light, 'sq-dark': t.dark, ink: t.ink, chip: t.chip })); } catch {}
 }
 
 export async function saveSetting(key, value) {

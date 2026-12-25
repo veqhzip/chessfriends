@@ -86,13 +86,17 @@ export class Board {
     if (!this.drag) return;
     const dx = e.clientX - this.drag.x0, dy = e.clientY - this.drag.y0;
     if (Math.abs(dx) + Math.abs(dy) > 6) this.drag.moved = true;
-    if (this.drag.moved) { this.drag.img.style.transform = `translate(${dx}px,${dy}px) scale(1.15)`; this.drag.img.style.zIndex = 20; }
+    if (this.drag.moved) {
+      this.drag.dx = dx; this.drag.dy = dy;
+      if (!this.drag.raf) this.drag.raf = requestAnimationFrame(() => { const d = this.drag; if (!d) return; d.raf = 0; d.img.style.transform = `translate3d(${d.dx}px,${d.dy}px,0) scale(1.15)`; d.img.style.zIndex = 20; d.img.style.willChange = 'transform'; });
+    }
   }
   onUp(e) {
     if (!this.drag) return;
     const d = this.drag; this.drag = null;
     if (!d.moved) return;
-    d.img.style.transform = ''; d.img.style.zIndex = '';
+    if (d.raf) cancelAnimationFrame(d.raf);
+    d.img.style.transform = ''; d.img.style.zIndex = ''; d.img.style.willChange = '';
     const to = this.sqAt(e.clientX, e.clientY);
     if (to && to !== d.sq && this.dests?.some(m => m.to === to)) { this.dropped = true; this.tryMove(d.sq, to); }
   }
@@ -127,7 +131,14 @@ export class Board {
     const get = sq => (vp ? this.vPiece(sq) : c.get(sq));
     const set = s.pieces;
     const dests = this.selected && s.showMoves ? this.dests || [] : [];
-    let html = '';
+    // Rendu partiel : les 64 cases restent en place, on ne met à jour que celles qui changent (plus fluide, pas de clignotement).
+    if (!this.sqEls || this.builtFor !== this.orientation) {
+      let h = '';
+      for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { const sq = this.orientation === 'w' ? FILES[x] + (8 - y) : FILES[7 - x] + (y + 1); h += `<div data-sq="${sq}"></div>`; }
+      this.el.innerHTML = h; this.sqEls = {}; this.keys = {}; this.arrowKey = null; this.arrowEl = null;
+      this.el.querySelectorAll('[data-sq]').forEach(e => { this.sqEls[e.dataset.sq] = e; });
+      this.builtFor = this.orientation;
+    }
     for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
       const sq = this.orientation === 'w' ? FILES[x] + (8 - y) : FILES[7 - x] + (y + 1);
       const fi = FILES.indexOf(sq[0]), rk = +sq[1];
@@ -151,10 +162,15 @@ export class Board {
         if (x === 0) inner += `<span class="co r">${sq[1]}</span>`;
         if (y === 7) inner += `<span class="co f">${sq[0]}</span>`;
       }
-      html += `<div class="${cls.join(' ')}" data-sq="${sq}">${inner}</div>`;
+      const el = this.sqEls[sq]; const cn = cls.join(' ');
+      if (el.className !== cn) el.className = cn;
+      if (this.keys[sq] !== inner) { el.innerHTML = inner; this.keys[sq] = inner; }
     }
-    if (st.arrow) html += arrowSvg(st.arrow, this.orientation);
-    this.el.innerHTML = html;
+    const ak = st.arrow ? st.arrow.join('') + this.orientation : null;
+    if (ak !== this.arrowKey) {
+      this.arrowEl?.remove(); this.arrowEl = null; this.arrowKey = ak;
+      if (ak) { this.el.insertAdjacentHTML('beforeend', arrowSvg(st.arrow, this.orientation)); this.arrowEl = this.el.lastElementChild; }
+    }
     // Animation : la pièce glisse de sa case de départ à sa case d'arrivée (pas après un glisser-déposer).
     const prev = this.prevFen; this.prevFen = st.fen;
     if (prev && st.fen && prev !== st.fen && st.lastMove && !this.noAnim && s.animate !== false) {
@@ -166,10 +182,10 @@ export class Board {
       if (img) {
         const size = this.el.clientWidth / 8; const sgn = this.orientation === 'w' ? 1 : -1;
         const dx = (FILES.indexOf(from[0]) - FILES.indexOf(to[0])) * size * sgn, dy = (+to[1] - +from[1]) * size * sgn;
-        img.style.transition = 'none'; img.style.transform = `translate(${dx}px,${dy}px)`; img.style.zIndex = 10;
+        img.style.transition = 'none'; img.style.transform = `translate3d(${dx}px,${dy}px,0)`; img.style.zIndex = 10; img.style.willChange = 'transform';
         void img.offsetWidth;
         img.style.transition = 'transform .35s ease-in-out'; img.style.transform = '';
-        setTimeout(() => { img.style.zIndex = ''; img.style.transition = ''; }, 380);
+        setTimeout(() => { img.style.zIndex = ''; img.style.transition = ''; img.style.willChange = ''; }, 380);
       }
     }
     this.noAnim = false; this.prevB = vp ? vp.b : null;

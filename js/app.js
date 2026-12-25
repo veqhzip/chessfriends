@@ -1,5 +1,5 @@
-import { initBackend, backend } from './backend/index.js';
-import { state, emit, ensureProfile, applyTheme, settings, esc } from './state.js';
+import { initBackend, backend, usingFirebase } from './backend/index.js';
+import { state, emit, ensureProfile, applyTheme, settings, esc, APP_VERSION } from './state.js';
 import { pauseGame, colorOf } from './chess/game.js';
 import { DEMO_USERS } from './backend/mock.js';
 import { maybeAnalyzeInBackground } from './chess/analysis.js';
@@ -64,6 +64,9 @@ function mount(mod, params, tab, sub) {
   nav.querySelectorAll('a').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
   window.scrollTo(0, 0);
   cleanup = mod.render(app, params, sub) || null;
+  // Apparition douce de l'écran
+  app.classList.remove('enter'); void app.offsetWidth; app.classList.add('enter');
+  clearTimeout(mount.t); mount.t = setTimeout(() => app.classList.remove('enter'), 300);
 }
 
 // Les écrans se redessinent quand les données changent (s'ils le demandent).
@@ -105,30 +108,81 @@ function watchFriends() {
   }
 }
 
+// Démarrage instantané : on garde sur le téléphone les dernières données (profil, parties, potes)
+// et on les affiche tout de suite, pendant que Firebase se connecte et les met à jour.
+const SNAP = 'cf_snap_v1';
+function loadSnap() { try { const s = JSON.parse(localStorage.getItem(SNAP) || 'null'); return s && s.user && s.profile ? s : null; } catch { return null; } }
+let snapTimer = null;
+function saveSnapSoon() {
+  if (!usingFirebase || !state.user || !state.profile || snapTimer) return;
+  snapTimer = setTimeout(() => {
+    snapTimer = null; if (!state.user || !state.profile) return;
+    const u = state.user;
+    const snap = { user: { uid: u.uid, displayName: u.displayName || '', photoURL: u.photoURL || '', email: u.email || '' }, profile: state.profile, games: state.games, profiles: state.profiles, at: Date.now() };
+    try { localStorage.setItem(SNAP, JSON.stringify(snap)); }
+    catch { try { snap.games = state.games.slice(0, 60).map(g => ({ ...g, analysis: null })); localStorage.setItem(SNAP, JSON.stringify(snap)); } catch {} }
+  }, 1500);
+}
+state.listeners.add(saveSnapSoon);
+
 async function start() {
-  applyTheme();
+  let fromCache = false;
+  const snap = usingFirebase ? loadSnap() : null;
+  if (snap) {
+    state.user = snap.user; state.profile = snap.profile; state.games = snap.games || []; state.gamesLoaded = true; state.profiles = snap.profiles || {};
+    try { applyCustomLines(state.profile.customLines || {}); } catch {}
+    applyTheme(); fromCache = true; route();
+  } else applyTheme();
   await initBackend();
   backend.onAuth(async user => {
     unsubs.forEach(u => u()); unsubs = []; friendSubs.forEach(u => u()); friendSubs.clear();
-    state.user = user; state.profile = null; state.games = []; state.profiles = {};
-    if (!user) { loginScreen(); return; }
-    try { state.profile = await ensureProfile(user); applyCustomLines(state.profile.customLines || {}); }
-    catch (e) { console.error(e); loginScreen('Erreur de chargement du profil : ' + e.message); return; }
-    applyTheme();
-    let first = true;
+    const keep = fromCache && user && state.user && user.uid === state.user.uid; fromCache = false;
+    if (!keep) { state.user = user; state.profile = null; state.games = []; state.profiles = {}; state.gamesLoaded = false; }
+    else state.user = user;
+    if (!user) { try { localStorage.removeItem(SNAP); } catch {} loginScreen(); return; }
+    if (!keep) {
+      try { state.profile = await ensureProfile(user); applyCustomLines(state.profile.customLines || {}); }
+      catch (e) { console.error(e); loginScreen('Erreur de chargement du profil : ' + e.message); return; }
+      applyTheme();
+    } else ensureProfile(user).catch(e => console.warn(e));
+    let first = !keep;
     unsubs.push(backend.watch(`users/${user.uid}`, p => {
       if (!p) return;
       state.profile = p; applyCustomLines(p.customLines || {}); applyTheme(); watchFriends(); rateGames();
       if (first) { first = false; route(); } else emit();
     }));
     unsubs.push(backend.watchQuery('games', 'players', 'array-contains', user.uid, list => {
-      state.games = list; watchFriends(); emit();
+      state.games = list; state.gamesLoaded = true; watchFriends(); emit();
       maybeAnalyzeInBackground(); rateGames();
     }));
+    if (keep) watchFriends();
   });
 }
 
 window.addEventListener('hashchange', route);
+
+// Journal d'erreurs : si un bug arrive chez toi ou un pote, il est noté discrètement dans ton profil
+// (20 dernières erreurs, avec l'écran et la version) pour pouvoir le corriger sans avoir à le décrire.
+const seenErr = new Set(); let errCount = 0;
+function logError(kind, msg, stack) {
+  try {
+    msg = String(msg || '').slice(0, 300); if (!msg || /ResizeObserver|Script error/.test(msg)) return;
+    const key = kind + msg; if (seenErr.has(key) || errCount >= 5 || !state.user || !state.profile || backend.mode === 'local') return;
+    seenErr.add(key); errCount++;
+    const e = { at: Date.now(), v: APP_VERSION, kind, msg, stack: String(stack || '').slice(0, 600), screen: location.hash.replace(/\/[A-Za-z0-9_-]{15,}/g, '/…'), ua: navigator.userAgent.slice(0, 160) };
+    const list = [...(state.profile.errLog || []), e].slice(-20);
+    state.profile.errLog = list;
+    backend.update(`users/${state.user.uid}`, { errLog: list }).catch(() => {});
+  } catch {}
+}
+addEventListener('error', e => logError('error', e.message, e.error && e.error.stack));
+addEventListener('unhandledrejection', e => { const r = e.reason; logError('promise', r && (r.message || r), r && r.stack); });
+const _ce = console.error; console.error = (...a) => { _ce.apply(console, a); const er = a.find(x => x instanceof Error); logError('console', er ? er.message : a.map(String).join(' '), er && er.stack); };
+
+// Petit indicateur quand la connexion internet est coupée.
+const off = document.createElement('div'); off.id = 'offline'; off.innerHTML = '<i></i>Hors connexion · reconnexion…'; document.body.appendChild(off);
+const netState = () => off.classList.toggle('on', navigator.onLine === false);
+addEventListener('online', netState); addEventListener('offline', netState); netState();
 
 // Pause automatique quand on quitte l'appli (ex. téléphone verrouillé pour un client).
 document.addEventListener('visibilitychange', () => {
@@ -139,8 +193,13 @@ document.addEventListener('visibilitychange', () => {
 
 // Mises à jour : on vérifie au lancement et à chaque retour dans l'appli, et on recharge dès qu'une nouvelle version est prête.
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
-  const hadController = !!navigator.serviceWorker.controller; let reloaded = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloaded) { reloaded = true; location.reload(); } });
+  const hadController = !!navigator.serviceWorker.controller; let reloaded = false, pending = false;
+  // Nouvelle version prête : on recharge tout de suite, sauf pendant une partie (on attend de changer d'écran ou de quitter l'appli).
+  const busy = () => /^#\/(game\/|bot\/play|puzzles\/solve|train\/)/.test(location.hash);
+  const doReload = () => { if (!reloaded) { reloaded = true; location.reload(); } };
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (!hadController) return; if (busy()) pending = true; else doReload(); });
+  window.addEventListener('hashchange', () => { if (pending && !busy()) doReload(); });
+  document.addEventListener('visibilitychange', () => { if (pending && document.visibilityState === 'hidden') doReload(); });
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
     reg.update().catch(() => {});
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });

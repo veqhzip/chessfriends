@@ -30,7 +30,7 @@ function draw() {
   <button class="big" id="new"><div class="ic">⚔️</div><div><b>Nouvelle partie</b><small>Choisis un pote et une cadence</small></div></button>
   <button class="big alt" id="bot"><div class="ic">🤖</div><div><b>Jouer contre l'ordi</b><small>Stockfish, 8 niveaux · pas besoin de pote</small></div></button>
   <div class="sec">Parties en cours</div>
-  ${live.length ? live.map(gameCard).join('') : `<div class="empty">Aucune partie en cours. Lance un duel !</div>`}
+  ${live.length ? live.map(gameCard).join('') : state.gamesLoaded === false ? '<div class="skel"></div>' : `<div class="empty">Aucune partie en cours. Lance un duel !</div>`}
   <div class="sec">Mes duels</div>
   ${friends().map(duelCard).join('')}
   <div class="card" id="add" style="cursor:pointer"><div class="pic" style="width:42px;height:42px;background:var(--green);font-size:24px">+</div>

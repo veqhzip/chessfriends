@@ -10,9 +10,16 @@
 <meta name="apple-mobile-web-app-title" content="ChessFriends">
 <title>ChessFriends</title>
 <link rel="manifest" href="manifest.webmanifest">
+<link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
+<link rel="modulepreload" href="js/app.js">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/chessfriends-icon-32.png">
 <link rel="apple-touch-icon" href="icons/chessfriends-icon-180.png">
 <link rel="stylesheet" href="styles.css">
+<script>try{var t=JSON.parse(localStorage.getItem('cf_theme')||'null');if(t){for(var k in t)document.documentElement.style.setProperty('--'+k,t[k]);var m=document.querySelector('meta[name=theme-color]');if(m)m.setAttribute('content',t.nav)}}catch(e){}</script>
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js" crossorigin>
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js" crossorigin>
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js" crossorigin>
 </head>
 <body>
 <div id="app"><div class="splash"><img src="icons/chessfriends-icon-192.png" alt=""><div class="logo">Chess<span>Friends</span></div></div></div>

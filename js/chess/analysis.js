@@ -160,8 +160,14 @@ export function analyzeGame(g, onProgress) {
 
 // Analyse en arrière-plan des parties terminées (pour les stats et les coups brillants).
 let bgBusy = false;
+let bgRetry = null;
 export function maybeAnalyzeInBackground() {
   if (bgBusy || !state.user) return;
+  // Pas d'analyse de fond pendant qu'on joue (téléphone 100 % dédié à la partie) : on réessaie plus tard.
+  if (/^#\/(game\/|bot\/play|puzzles\/solve|train\/)/.test(location.hash) || document.visibilityState === 'hidden') {
+    if (!bgRetry) bgRetry = setTimeout(() => { bgRetry = null; maybeAnalyzeInBackground(); }, 15000);
+    return;
+  }
   const todo = state.games.filter(g => g.status === 'finished' && !g.mode && !g.bot && g.moves.length >= 2 && (!g.analysis || g.analysis.v !== ANALYSIS_VERSION) && !running.has(g.id))
     .sort((a, b) => (b.finishedAt || 0) - (a.finishedAt || 0));
   if (!todo.length) return;
