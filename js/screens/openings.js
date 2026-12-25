@@ -7,7 +7,9 @@ import { Chess } from '../lib/chess.js';
 import { Board } from '../ui/board.js';
 import { moveSound, play } from '../ui/sounds.js';
 import { confirmBox } from '../ui/modal.js';
-import { toast, esc } from '../state.js';
+import { toast, esc, nameOf, fmtDate } from '../state.js';
+import { gamesInTheory, openingRecord, plyNum } from '../chess/theory.js';
+import { opponentOf } from '../chess/game.js';
 
 let root, tab = 'w', detail = null, editing = null, edBoard = null;
 export function render(r, params, sub) {
@@ -73,7 +75,7 @@ export function groupsOf(o) {
 
 // Écran d'une ouverture : aléatoire, aléatoire dans un groupe, ou une variante précise.
 function drawDetail() {
-  const o = detail; const p = openingProgress(o);
+  const o = detail; const p = openingProgress(o); const record = openingRecord(o);
   const base = o.id === 'londres' ? '1.d4 d5 2.Ff4' : fmtLine(o.base);
   const vrow = v => {
     const n = stageCount(v.id), d = Math.min(stagesDone(v.id), n);
@@ -83,6 +85,7 @@ function drawDetail() {
   root.innerHTML = `
   <div class="back"><button onclick="location.hash='#/openings'">‹</button><div><h2>${o.name}</h2><small>Tu joues les ${o.color === 'w' ? 'Blancs' : 'Noirs'} · ${base}</small></div></div>
   <button class="rev" data-go="${o.id}"><div style="font-size:30px">🎲</div><div><b>Aléatoire</b><small>Toutes les variantes au hasard · ${p.done}/${p.total} maîtrisées</small></div></button>
+  ${record ? `<div class="box"><h4>Dans tes parties</h4><div style="font-size:13px;line-height:1.5"><b>${record.n}</b> partie${record.n > 1 ? 's' : ''} · <b>${record.V}V ${record.N}N ${record.D}D</b><br>Théorie suivie pendant <b>${record.avg} coup${record.avg > 1 ? "s" : ""}</b> en moyenne</div></div>` : ''}
   ${groupsOf(o).filter(gr => !gr.vs.every(v => v.custom)).map(gr => gr.vs.length > 1 ? `<div class="vgroup"><div class="vgh"><span>${gr.name}</span><button class="pill" data-go="${o.id}/${gr.key}">🎲 Au hasard</button></div>${gr.vs.map(vrow).join('')}</div>` : `<div class="vgroup single">${vrow(gr.vs[0])}</div>`).join('')}
   <div class="vgroup"><div class="vgh"><span>⭐ Mes lignes</span></div>
     ${o.variants.filter(v => v.custom).map(vrow).join('') || '<div style="font-size:12px;color:var(--muted);padding:2px 4px 8px">Tu joues une suite qui n\'est pas dans l\'appli ? Ajoute-la ici.</div>'}
@@ -101,6 +104,18 @@ function drawDetail() {
 
 const fmtLine = s => lineMoves(s).map((m, i) => (i % 2 === 0 ? `${i / 2 + 1}.` : '') + frSan(m)).join(' ');
 
+// « Vu dans tes parties » : mes dernières parties où la théorie a été quittée, avec un bouton pour réviser.
+function fromGames() {
+  const seen = new Set();
+  const xs = gamesInTheory(t => t.o.color === tab && (t.status === 'me' || t.status === 'opp'))
+    .filter(({ t }) => { const k = t.o.id + t.k + t.played; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 3);
+  if (!xs.length) return '';
+  return `<div class="vgroup"><div class="vgh"><span>🔎 Vu dans tes parties</span></div>${xs.map(({ g, t }) => {
+    const n = esc(nameOf(opponentOf(g), g)); const pl = plyNum(t.k);
+    return `<div class="vrow"><div class="t" data-see="${g.id}/${t.k}" style="cursor:pointer"><b>${esc(t.o.name)} · vs ${n}</b><span style="color:var(--muted);line-height:1.35">${t.status === 'me' ? `Tu as joué <b class="il">${pl}${frSan(t.played)}</b>, la théorie dit <b class="il">${frSan(t.book)}</b>` : `${n} est sorti de tes lignes avec <b class="il">${pl}${frSan(t.played)}</b>`} · ${fmtDate(g.finishedAt)}</span></div><button class="pill" data-rv="${t.o.id}/${t.v.id}">Réviser</button></div>`;
+  }).join('')}</div>`;
+}
+
 function draw() {
   const rev = reviewList().length;
   root.innerHTML = `
@@ -108,6 +123,7 @@ function draw() {
   <div class="tabs"><button class="${tab === 'w' ? 'on' : ''}" data-t="w">♙ Blancs</button><button class="${tab === 'b' ? 'on' : ''}" data-t="b">♟ Noirs</button></div>
   ${rev ? `<button class="rev" id="rev"><div style="font-size:30px">🔁</div><div><b>Révision du jour</b><small>${rev} variante${rev > 1 ? 's' : ''} ratée${rev > 1 ? 's' : ''} à rejouer (l'étape ratée)</small></div></button>`
     : `<div class="rev" style="background:var(--chip);box-shadow:none"><div style="font-size:30px">✅</div><div><b>Rien à réviser</b><small>Les variantes ratées apparaîtront ici.</small></div></div>`}
+  ${fromGames()}
   ${OPENINGS.filter(o => o.color === tab).map(o => {
     const p = openingProgress(o);
     const base = o.id === 'londres' ? '1.d4 d5 2.Ff4' : fmtLine(o.base);
@@ -116,6 +132,8 @@ function draw() {
       <div class="meta"><span>${p.done}/${p.total} variantes maîtrisées · ${p.stepsDone}/${p.steps} étapes</span><span>›</span></div></button>`;
   }).join('')}`;
   root.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { tab = b.dataset.t; draw(); });
+  root.querySelectorAll('[data-rv]').forEach(b => b.onclick = () => location.hash = `#/train/${b.dataset.rv}`);
+  root.querySelectorAll('[data-see]').forEach(b => b.onclick = () => location.hash = `#/analysis/${b.dataset.see}`);
   root.querySelectorAll('[data-o]').forEach(b => b.onclick = () => location.hash = `#/opening/${b.dataset.o}`);
   root.querySelector('#rev')?.addEventListener('click', () => location.hash = '#/review');
 }

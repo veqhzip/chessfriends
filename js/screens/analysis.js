@@ -1,5 +1,5 @@
 import { backend } from '../backend/index.js';
-import { state, esc, nameOf, TC_ICON, frSan, moveLabel, settings } from '../state.js';
+import { state, esc, nameOf, TC_ICON, frSan, moveLabel, settings, toast } from '../state.js';
 import { chessFromMoves, colorOf, opponentOf, resultFor } from '../chess/game.js';
 import { analyzeGame, CLASSES, ANALYSIS_VERSION, winPct, evalText, uciToSan, accOf } from '../chess/analysis.js';
 import { moveComment, brilliantSteps } from '../chess/explain.js';
@@ -10,7 +10,7 @@ import { reviewHtml } from '../ui/review.js';
 import { startBotGame, lastLevel } from './bot.js';
 import { BOT_LEVELS } from '../chess/engine.js';
 import { shareGame } from '../ui/share.js';
-import { OPENINGS, lineMoves } from '../chess/openings.js';
+import { theoryOf, myTheory, newLineFor, plyNum } from '../chess/theory.js';
 
 let root, g, board, ply, unsub, progress = 0;
 
@@ -137,37 +137,37 @@ function draw() {
   drawProgress();
 }
 
-// « Tu as quitté la théorie au coup X » : on cherche la ligne connue qui colle le plus longtemps à la partie.
-function theoryInfo() {
-  let best = null;
-  for (const o of OPENINGS) for (const v of o.variants) {
-    const l = lineMoves(v.line); let k = 0;
-    while (k < l.length && k < g.moves.length && l[k] === g.moves[k]) k++;
-    if (!best || k > best.k) best = { k, o, v, l, tied: [o] };
-    else if (k === best.k) best.tied.push(o);
-  }
-  return best && best.k >= 2 ? best : null;
-}
+// « Tu as quitté la théorie au coup X » + bouton pour réviser la ligne (ou apprendre la réponse au coup adverse).
 function drawTheory() {
-  const el = root.querySelector('#theo'); const t = theoryInfo();
+  const el = root.querySelector('#theo'); const myCol = colorOf(g) || 'w';
+  const t = g.mode || g.startFen ? null : theoryOf(g.moves, myCol);
   if (!t) { el.style.display = 'none'; return; }
-  const me = state.user.uid; const myCol = colorOf(g) || 'w';
-  const num = i => (i % 2 === 0 ? `${i / 2 + 1}.` : `${(i + 1) / 2}…`);
   // Nom précis seulement si la partie a suivi une seule ouverture assez longtemps.
-  const opens = new Set(t.tied.map(o => o.id));
-  const name = opens.size > 1 ? 'Théorie des ouvertures' : t.tied.length > 1 ? t.o.name : (t.v.name.startsWith(t.o.name) ? t.v.name : `${t.o.name} · ${t.v.name}`);
+  const mine = myTheory(g); const opens = new Set(t.tied.map(o => o.id));
+  const name = opens.size > 1 && !mine ? 'Théorie des ouvertures' : t.tied.length > 1 ? t.o.name : (t.v.name.startsWith(t.o.name) ? t.v.name : `${t.o.name} · ${t.v.name}`);
   let txt, jump = null;
   if (t.k >= t.l.length) txt = `Vous avez suivi la théorie jusqu'au bout de la ligne que tu révises (${Math.ceil(t.l.length / 2)} coups). 👏`;
   else if (t.k >= g.moves.length) txt = 'La partie s\'est arrêtée en pleine théorie.';
   else {
     const col = t.k % 2 === 0 ? 'w' : 'b'; const who = col === myCol ? 'Tu as' : `${esc(nameOf(col === 'w' ? g.white : g.black, g))} a`;
-    txt = `${who} quitté la théorie au coup <b>${num(t.k)}${frSan(g.moves[t.k])}</b>. La théorie : <b>${num(t.k)}${frSan(t.l[t.k])}</b>.`;
+    txt = `${who} quitté la théorie au coup <b>${plyNum(t.k)}${frSan(g.moves[t.k])}</b>. La théorie : <b>${plyNum(t.k)}${frSan(t.l[t.k])}</b>.`;
     jump = t.k + 1;
   }
+  const a = g.analysis && g.analysis.v === ANALYSIS_VERSION ? g.analysis : null; let add = null;
+  if (a && mine?.status === 'opp' && !g.bot) {
+    const fen = chessFromMoves(g.moves.slice(0, t.k + 1)).fen(); const best = a.evals[t.k + 1]?.best;
+    add = newLineFor(g, mine, best ? uciToSan(fen, [best], 1)[0] : null);
+  }
   el.style.display = '';
-  el.innerHTML = `<h4>📖 ${esc(name)}</h4><div style="font-size:13px;line-height:1.45">${txt}</div>${jump ? `<button class="pill" id="theo-go" style="margin-top:8px">Voir ce coup</button>` : ''}`;
+  el.innerHTML = `<h4>📖 ${esc(name)}</h4><div style="font-size:13px;line-height:1.45">${txt}${add ? `<br>Ce coup n'est pas dans tes lignes. Stockfish répond <b>${plyNum(t.k + 1)}${frSan(add.line.split(' ').pop())}</b>.` : ''}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">${mine ? '<button class="pill" id="theo-rev">🔁 Réviser cette ligne</button>' : ''}${add ? '<button class="pill blue" id="theo-add">➕ Ajouter la réponse</button>' : ''}${jump ? '<button class="pill grey" id="theo-go">Voir ce coup</button>' : ''}</div>`;
   el.querySelector('#theo-go')?.addEventListener('click', () => { ply = jump; draw(); root.querySelector('.board-wrap')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
-  void me;
+  el.querySelector('#theo-rev')?.addEventListener('click', () => { location.hash = `#/train/${mine.o.id}/${mine.v.id}`; });
+  el.querySelector('#theo-add')?.addEventListener('click', async () => {
+    const list = [...((state.profile.customLines || {})[mine.o.id] || []), { id: 'c-' + Math.random().toString(36).slice(2, 9), name: add.name, line: add.line }];
+    await backend.update(`users/${state.user.uid}`, { [`customLines.${mine.o.id}`]: list });
+    toast('Ajoutée dans « Mes lignes » ✓'); location.hash = `#/opening/${mine.o.id}`;
+  });
 }
 
 // Rejouer la position affichée contre Stockfish (tu gardes ta couleur).

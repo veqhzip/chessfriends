@@ -45,5 +45,5 @@ Remplace les fichiers modifiés sur GitHub (**Add file**, puis **Upload files**)
 - Pièces : jeux libres de Lichess. Staunty, Cardinal, Maestro, California, Horsey et Anarcandy sont sous CC BY-NC-SA 4.0 (usage non commercial). Classique (cburnett) et Merida sont sous GPL. Pixel est sous AGPL. Chessnut est sous Apache 2.0. Fantasy est sous MIT. Alpha est gratuit pour un usage personnel. ChessFriends est un projet entre amis, non commercial, ce qui respecte ces licences.
 
 ## Mise en ligne (important)
-Avant chaque mise en ligne : `python3 tools/build_sw.py` (génère `sw.js` avec la liste des fichiers et une nouvelle version).
-Sans ça, les téléphones gardent l'ancienne version de l'appli. Pense aussi à augmenter `APP_VERSION` dans `js/state.js`.
+Une seule commande : `sh tools/deploy.sh "ce qui change"`. Elle lance tous les tests (`tools/check.sh`), augmente la version, génère `sw.js`, envoie sur GitHub et vérifie le site.
+Si un test échoue, rien n'est mis en ligne. Sur un nouvel ordinateur, activer aussi le contrôle des envois directs : `git config core.hooksPath tools/hooks`.

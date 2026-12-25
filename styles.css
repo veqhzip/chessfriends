@@ -345,3 +345,20 @@ button:active:not(:disabled),.card:active,.gcard:active,.dcard:active,[data-act]
 .skel{height:76px;border-radius:20px;margin:10px 16px;background:linear-gradient(90deg,rgba(255,255,255,.12),rgba(255,255,255,.22),rgba(255,255,255,.12));background-size:200% 100%;animation:skel 1.1s linear infinite}
 @keyframes skel{to{background-position:-200% 0}}
 @media (prefers-reduced-motion:reduce){#app.enter>*{animation:none}}
+
+/* v39 : tournois, points faibles, ouvertures liées aux parties */
+.vrow .il{display:inline;font-size:inherit;color:var(--ink)}
+.trk{display:grid;grid-template-columns:28px 30px 1fr repeat(4,22px) 34px;align-items:center;gap:5px;padding:6px 4px;border-radius:12px;font-size:13px;color:var(--ink);text-align:center}
+.trk.hd{font-size:11px;color:var(--muted);font-weight:800;padding:0 4px}
+.trk.me,.tm.me{background:#fffbe6}
+.trk .m{font-weight:900}.trk .nm{text-align:left;font-weight:800;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.trk b{font-size:16px}.trk.hd b{font-size:11px}
+.tm{display:flex;align-items:center;gap:8px;padding:8px 6px;border-radius:12px;font-size:14px;margin-top:4px;min-height:52px}
+.tm .tn{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.tm .tn span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tm small{color:var(--muted);font-size:12px}.tm .tsc{font-size:15px;white-space:nowrap}
+.champ{margin:6px 16px 12px;padding:16px;border-radius:20px;background:linear-gradient(120deg,#f59e0b,#d97706);display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center}
+.champ>div:nth-child(2){display:flex;gap:6px}.champ b{font-size:20px}.champ small{font-size:13px;opacity:.95}
+.wk{padding:8px 0;font-size:14px}.wk .wt{display:flex;align-items:center;gap:8px}.wk .wt b{font-size:15px}.wk .wp{margin-left:auto;font-weight:900;font-size:16px}
+.wk small{display:block;font-size:12px;color:var(--muted);margin-top:4px}
+.adv{display:flex;gap:12px;padding:8px 0;align-items:flex-start}.adv+.adv{border-top:1px solid #e9edf3}
+.adv b{font-size:15px}.adv small{display:block;font-size:13px;color:#475569;line-height:1.4;margin-top:2px}.adv small b{font-size:13px}

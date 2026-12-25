@@ -1,0 +1,3 @@
+#!/bin/sh
+# Un envoi direct (sans tools/deploy.sh) lance aussi les tests.
+[ -n "$CF_TESTED" ] || sh tools/check.sh

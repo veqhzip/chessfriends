@@ -161,7 +161,8 @@ export function apply(p, m, mode, opts = {}) {
     const f = fileOf(m.to), r = rankOf(m.to);
     for (const [a, b] of KG) { const i = at(f + a, r + b); if (i >= 0 && n.b[i] && n.b[i].t !== 'p') n.b[i] = null; }
   }
-  if (captured && mode === 'trap' && n.trap[other(c)] === capSq) {
+  // 'hid' : piège adverse inconnu de ce téléphone ; opts.boom = le propriétaire a confirmé que c'était la pièce piégée.
+  if (captured && mode === 'trap' && (n.trap[other(c)] === capSq || (n.trap[other(c)] === 'hid' && opts.boom))) {
     n.trap[other(c)] = null;
     if (!opts.probe && piece.t !== 'k') { n.b[m.to] = null; if (n.trap[c] === m.to) n.trap[c] = null; events.push({ type: 'trap', sq: sqName(m.to), color: c }); }
     else events.push({ type: 'trap-safe', sq: sqName(m.to), color: c });
@@ -240,20 +241,42 @@ const parseToken = t => { const u = t.split('|')[0]; return { from: sqIdx(u.slic
 const posKey = p => toFen(p).split(' ').slice(0, 4).join(' ') + p.sub;
 
 // Rejoue une partie : position actuelle, couleur de chaque coup, dernier coup, événements, répétitions.
-export function vReplay(mode, startFen, moves, trap = null) {
-  let p = parseFen(startFen); if (trap) p.trap = { w: trap.w ? sqIdx(trap.w) : null, b: trap.b ? sqIdx(trap.b) : null };
+const trapIdx = t => (!t ? null : t === '?' ? 'hid' : sqIdx(t));
+export function vReplay(mode, startFen, moves, trap = null, booms = null) {
+  let p = parseFen(startFen); if (trap) p.trap = { w: trapIdx(trap.w), b: trapIdx(trap.b) };
   const colors = [], events = [], keys = { [posKey(p)]: 1 }; let last = null, rep = false;
   for (let i = 0; i < (moves || []).length; i++) {
     const tk = parseToken(moves[i]);
     const m = legalMoves(p, mode).find(x => x.from === tk.from && x.to === tk.to && (x.promo || null) === (tk.promo || null));
     if (!m) break; // coup impossible (ne devrait pas arriver)
     colors.push(p.turn);
-    p = apply(p, m, mode);
+    const king = p.b[m.from].t === 'k';
+    p = apply(p, m, mode, { boom: !!booms?.[i] });
+    // Prise d'une pièce peut-être piégée : seul le téléphone du propriétaire peut le dire.
+    p.unsure = mode === 'trap' && !!m.cap && !king && p.trap[p.turn] === 'hid';
     for (const e of p.events) events.push({ ...e, ply: i });
     last = [sqName(m.from), sqName(m.to)];
     const k = posKey(p); keys[k] = (keys[k] || 0) + 1; if (keys[k] >= 3) rep = true;
   }
   return { pos: p, colors, events, last, repetition: rep };
+}
+
+// Cases possibles pour un premove : tout ce que la pièce pourrait atteindre, y compris nos propres pièces (reprise).
+export function premoveMoves(b, sq, mode) {
+  const i0 = sqIdx(sq), x = b[i0]; if (!x) return [];
+  const f = fileOf(i0), r = rankOf(i0), out = [];
+  const add = (a, c, extra = {}) => { const i = at(a, c); if (i >= 0) out.push({ from: sq, to: sqName(i), ...extra }); };
+  const step = (dirs, slide) => { for (const [a, c] of dirs) for (let k = 1; k <= (slide ? 7 : 1); k++) add(f + a * k, r + c * k); };
+  if (x.t === 'n') step(KN, false);
+  if (x.t === 'b' || x.t === 'q') step(DIAG, true);
+  if (x.t === 'r' || x.t === 'q') step(ORTH, true);
+  if (x.t === 'k') { step(KG, false); if (hasCastling(mode) && f === 4 && r === (x.c === 'w' ? 0 : 7)) { add(6, r); add(2, r); } }
+  if (x.t === 'p') {
+    const d = x.c === 'w' ? 1 : -1; const extra = r + d === (x.c === 'w' ? 7 : 0) ? { promotion: true } : {};
+    for (const a of [0, -1, 1]) add(f + a, r + d, extra);
+    if (r === (x.c === 'w' ? 1 : 6) || (mode === 'horde' && x.c === 'w' && r === 0)) add(f, r + 2 * d);
+  }
+  return out;
 }
 
 // Fin de partie pour la position (au trait : p.turn). Renvoie { winner, reason } ou null.

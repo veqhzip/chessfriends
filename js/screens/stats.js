@@ -59,6 +59,7 @@ function drawStats() {
     ${group.map((p, i) => `<div class="rank${p.uid === state.user.uid ? ' me' : ''}"><span class="m">${medal(i)}</span>${avatar(p, 30)}<span class="nm">${esc(p.pseudo || '…')}</span><b>${eloOf(p)}</b></div>`).join('')}
     <div class="leg" style="margin-top:6px"><span>Elo · tout le monde démarre à 1200</span><span>Parties entre potes</span></div></div>
   <button class="big alt" id="puz" style="margin-top:0;margin-bottom:12px;position:relative"><div class="ic">🧩</div><div style="flex:1"><b>Exercices</b><small>${nbPuz ? (todo ? `${todo} à faire · tirés de tes grosses erreurs` : 'Tout est fait 🎉') : 'Tes grosses erreurs deviendront des exercices'}</small></div>${todo ? `<span class="nbadge big-b">${todo}</span>` : ''}</button>
+  <button class="card" id="weak" style="width:calc(100% - 32px);text-align:left;margin-bottom:12px"><div style="font-size:30px">🎯</div><div class="t"><b>Mes points faibles</b><small>Où tu perds tes points, et quoi travailler</small></div><span style="color:#94a3b8;font-size:20px">›</span></button>
   <div class="box"><h4>Toutes tes parties · ${s.total}</h4>
     <div class="big3"><div><b style="color:var(--green)">${s.V}</b><span>Victoires</span></div><div><b style="color:var(--grey)">${s.N}</b><span>Nulles</span></div><div><b style="color:var(--red)">${s.D}</b><span>Défaites</span></div></div>
     ${stk(s.V, s.N, s.D)}<div class="leg"><span>${s.total ? Math.round(100 * s.V / s.total) : 0} % de victoires</span><span>Précision moy. <b>${accAvg != null ? accAvg + ' %' : '—'}</b></span></div></div>
@@ -71,6 +72,7 @@ function drawStats() {
     <div><b style="font-size:${favOpening().length > 10 ? 13 : 17}px">${esc(favOpening())}</b>Ouverture fétiche</div></div></div>`;
   root.querySelectorAll('[data-duel]').forEach(b => b.onclick = () => location.hash = `#/duel/${b.dataset.duel}`);
   root.querySelector('#br').onclick = () => location.hash = '#/brilliants';
+  root.querySelector('#weak').onclick = () => location.hash = '#/weak';
   root.querySelector('#puz').onclick = () => location.hash = '#/puzzles';
 }
 

@@ -1,7 +1,7 @@
 import { backend } from '../backend/index.js';
 import { state, esc, avatar, nameOf, profileOf, fmtClock, settings, TC_ICON, frSan, toast } from '../state.js';
 import {
-  gamePath, chessFromMoves, makeMove, prepareMove, replayGame, revealMoves, castleMoves, needsPick, pickHidden, pickField, isVariant, vState, moveColors, prepareVariantMove, moveText, FUN_BY_ID, checksGiven, HILL, colorOf, opponentOf, turnOf, remaining, safeClaimTimeout, resign,
+  gamePath, chessFromMoves, makeMove, prepareMove, replayGame, revealMoves, castleMoves, needsPick, pickHidden, pickField, isVariant, vState, moveColors, prepareVariantMove, unmask, settleHidden, endUnsure, moveText, FUN_BY_ID, checksGiven, HILL, colorOf, opponentOf, turnOf, remaining, safeClaimTimeout, resign,
   offerDraw, answerDraw, requestUndo, answerUndo, pauseGame, setReady, rematch, acceptGame, declineGame, resultFor,
 } from '../chess/game.js';
 import { Board } from '../ui/board.js';
@@ -15,11 +15,12 @@ import { toFen as vToFen, legalMoves as vLegalMoves, sqName, inCheck as vInCheck
 
 const REACTS = ['😂', '😱', '🔥', '👏', '🤔', 'GG'];
 let lastReact = 0, reactWait = 0, lastRoulette = null;
+let told = new Set();
 let viewPly = null, endEl = null, endProg = 0;
 let root, g, board, unsub, tick, gameId, lastLen = -1, lastStatus = null, endShown = false, cd = null, myColor, premove = null;
 
 export function render(r, [id]) {
-  root = r; gameId = id; g = null; lastRoulette = null; viewPly = null; lastReact = 0; endEl = null; endProg = 0; lastLen = -1; lastStatus = null; endShown = false; premove = null;
+  told = new Set(); root = r; gameId = id; g = null; lastRoulette = null; viewPly = null; lastReact = 0; endEl = null; endProg = 0; lastLen = -1; lastStatus = null; endShown = false; premove = null;
   root.innerHTML = `<div style="padding:40px;text-align:center"><span class="spin"></span></div>`;
   unsub = backend.watch(gamePath(id), doc => { if (!doc) { root.innerHTML = '<div class="empty" style="margin-top:40px">Partie introuvable.</div>'; return; } onGame(doc); });
   tick = setInterval(onTick, 100);
@@ -30,7 +31,7 @@ export function onData() { if (g) drawStatic(); }
 
 function onGame(doc) {
   const first = !g;
-  g = doc; myColor = colorOf(g) || 'w';
+  g = unmask(doc); myColor = colorOf(g) || 'w';
   state.pauseDiscreet = !!g.pause;
   if (first) layout();
   // Son et vibration quand l'adversaire joue.
@@ -38,7 +39,7 @@ function onGame(doc) {
   if (lastLen >= 0 && g.moves.length > lastLen) {
     moveSound(moveText(g.moves[g.moves.length - 1]));
     if (turnOf(g) === myColor) buzz(40);
-    if (g.mode) funToasts(g.moves.length - 1);
+    if (pickField(g) === null && g.mode) funToasts();
   }
   // Blitz roulette : bonus / malus de temps du dernier coup.
   if (g.mode === 'roulette' && g.roulette && g.roulette.ply === g.moves.length - 1 && lastRoulette !== g.roulette.ply) {
@@ -51,6 +52,7 @@ function onGame(doc) {
     const fresh = lastReact > 0 || backend.now() - g.react.at < 5000; lastReact = g.react.at;
     if (fresh) showReact(g.react);
   }
+  if (pickField(g)) { funToasts(first); settleHidden(g).catch(e => console.warn(e)); }
   lastLen = g.moves.length; lastStatus = g.status;
   if (g.status !== 'active') premove = null;
   drawStatic();
@@ -185,8 +187,16 @@ function showSending(on) {
 
 // Joue le premove dès que c'est notre tour (s'il est encore légal).
 async function tryPremove() {
-  if (!premove || !canPlay() || isVariant(g.mode)) return;
+  if (!premove || !canPlay()) return;
   const pm = premove; premove = null;
+  if (isVariant(g.mode)) {
+    const v = prepareVariantMove(g, pm.from, pm.to, pm.promo || 'q'); if (!v) { drawStatic(); return; }
+    moveSound(v.san);
+    board.set({ fen: vToFen(v.pos), vpos: v.pos, lastMove: [pm.from, pm.to], movable: null, premovable: null, premove: null, extraMoves: null });
+    lastLen = g.moves.length + 1;
+    if (!(await sendMove(() => makeMove(g, pm.from, pm.to, pm.promo || 'q')))) drawStatic();
+    return;
+  }
   const c = chessFromMoves(g.moves, g.startFen);
   let mv; try { mv = c.move({ from: pm.from, to: pm.to, promotion: pm.promo || 'q' }); } catch { drawStatic(); return; }
   moveSound(mv.san);
@@ -196,9 +206,15 @@ async function tryPremove() {
 }
 
 // Annonces du mode Dame cachée pour le dernier coup.
-function funToasts(ply) {
+// Chaque annonce n'est faite qu'une fois ; elle peut arriver un instant après le coup (secret confirmé par l'autre téléphone).
+function funToasts(silent = false) {
+  if (silent) told = new Set();
+  const ply = g.moves.length - 1;
+  const fresh = (e, late = false) => { const k = `${e.ply}${e.type}`; if (told.has(k)) return false; told.add(k); return !silent && (late || e.ply >= ply - 1); };
+  for (const k of [...told]) if (parseInt(k) > ply) told.delete(k); // coup annulé
   if (isVariant(g.mode)) {
-    for (const e of vState(g).events.filter(e => e.ply === ply)) {
+    for (const e of vState(g).events) {
+      if (!fresh(e)) continue;
       const mine = e.color === myColor;
       if (e.type === 'trap') toast(mine ? '💣 Boum ! C\'était sa pièce piégée : ta pièce a explosé' : '💣 Boum ! Ta pièce piégée a fait exploser sa pièce');
       if (e.type === 'trap-safe') toast(mine ? '💣 C\'était sa pièce piégée, mais ton roi est immunisé' : '💣 Sa pièce piégée a été prise par le roi : pas d\'explosion');
@@ -206,8 +222,10 @@ function funToasts(ply) {
     }
     return;
   }
-  const ev = replayGame(g.moves, g.hq, g.startFen).events.filter(e => e.ply === ply);
+  const ev = replayGame(g.moves, g.hq, g.startFen).events.filter(e => e.type !== 'captured' || e.color === myColor);
+  const oc = myColor === 'w' ? 'b' : 'w'; if (g.hqHit?.[oc] != null) ev.push({ type: 'captured', color: oc, ply: g.hqHit[oc] });
   for (const e of ev) {
+    if (!fresh(e)) continue;
     const mine = e.color === myColor;
     if (e.type === 'reveal' && !mine) toast(`👑 Dame cachée révélée : c'était le pion ${e.sq} !`);
     if (e.type === 'captured') toast(mine ? '😱 Ta dame cachée a été prise !' : '😈 C\'était sa dame cachée !');
@@ -250,7 +268,7 @@ function drawStatic() {
   if (!g || !board) return;
   const opp = opponentOf(g);
   root.querySelector('#title').textContent = `vs ${nameOf(opp, g)}`;
-  root.querySelector('#sub').textContent = `${g.mode ? FUN_BY_ID[g.mode].icon + ' ' + FUN_BY_ID[g.mode].name + ' · ' : ''}${TC_ICON[g.tc.kind]} ${g.tc.label}`;
+  root.querySelector('#sub').textContent = `${g.mode ? FUN_BY_ID[g.mode].icon + ' ' + FUN_BY_ID[g.mode].name + ' · ' : ''}${TC_ICON[g.tc.kind]} ${g.tc.label}${g.tour ? ` · 🏆 ${g.tour.name}` : ''}`;
   root.querySelector('#opp').innerHTML = playerRow(opp, myColor === 'w' ? 'b' : 'w', false);
   root.querySelector('#me').innerHTML = playerRow(state.user.uid, myColor, true);
   if (viewPly != null && (viewPly >= g.moves.length || g.pause)) viewPly = null;
@@ -264,7 +282,7 @@ function drawStatic() {
   const canPre = settings().premove && g.status === 'active' && !g.pause && !needsPick(g) && colorOf(g) && turnOf(g) !== myColor;
   if (!canPre && !canPlay()) premove = null;
   const myHq = g.mode === 'hidden-queen' ? (needsPick(g) ? g.hq?.[myColor] : rep.hq[myColor]) : null;
-  const badges = {}; if (myHq) badges[myHq] = { text: '👑', color: '#f5b301' };
+  const badges = {}; if (myHq && myHq !== '?') badges[myHq] = { text: '👑', color: '#f5b301' };
   let extra = canPlay() && myHq && !reviewing ? revealMoves(c, myHq, myColor) : null;
   // Échecs 960 : le roque se joue en posant le roi sur sa tour (ou sur sa case d'arrivée).
   if (g.mode === 'chess960' && canPlay() && !reviewing) extra = castleMoves(c, myColor, rep.rights, rep.homes).flatMap(x => [{ from: x.kingFrom, to: x.rookFrom }, { from: x.kingFrom, to: x.kingTo }]);
@@ -284,14 +302,15 @@ function drawVariant(reviewing) {
   root.querySelector('#bw').classList.toggle('review', reviewing);
   const f = pickField(g);
   const picking = needsPick(g) && colorOf(g) && !g[f]?.[myColor];
-  premove = null;
+  const canPre = settings().premove && g.status === 'active' && !g.pause && !needsPick(g) && colorOf(g) && turnOf(g) !== myColor && !reviewing;
+  if (!canPre && !canPlay() && !reviewing) premove = null;
   const badges = {};
-  if (g.mode === 'trap') { const t = needsPick(g) ? g.trap?.[myColor] : (p.trap[myColor] != null ? sqName(p.trap[myColor]) : null); if (t) badges[t] = { text: '💣', color: '#ef4444' }; }
+  if (g.mode === 'trap') { const t = needsPick(g) ? (g.trap?.[myColor] === '?' ? null : g.trap?.[myColor]) : (typeof p.trap[myColor] === 'number' ? sqName(p.trap[myColor]) : null); if (t) badges[t] = { text: '💣', color: '#ef4444' }; }
   const play = canPlay() && !reviewing;
   const kingSq = p.b.findIndex(x => x && x.t === 'k' && x.c === p.turn);
   const vpos = { b: p.b, turn: p.turn, checkSq: kingSq >= 0 && vInCheck(p, p.turn, g.mode) ? sqName(kingSq) : null };
   const vmoves = play ? vLegalMoves(p, g.mode).map(m => ({ from: sqName(m.from), to: sqName(m.to), promotion: !!m.promo })) : null;
-  board.set({ fog: null, highlights: {}, fen: vToFen(p), vpos, vmoves, vpromoKing: g.mode === 'antichess', lastMove: rep.last, movable: play ? myColor : null, premovable: null, premove: null, badges, extraMoves: null, pickMode: picking });
+  board.set({ fog: null, highlights: {}, fen: vToFen(p), vpos, vmoves, vmode: g.mode, vpromoKing: g.mode === 'antichess', lastMove: rep.last, movable: play ? myColor : null, premovable: canPre ? myColor : null, premove: canPre ? premove : null, badges, extraMoves: null, pickMode: picking });
   drawRest(reviewing);
 }
 
@@ -326,7 +345,7 @@ function drawRest(reviewing) {
       : `<div class="banner"><div class="t">👑 Touche le pion qui sera ta <b>dame cachée</b>. ${esc(nameOf(opp, g))} ne saura pas lequel.</div></div>`;
   } else if (g.status === 'active') {
     const second = g.mode === 'marseillais' && g.moves.length && moveColors(g).slice(-1)[0] === turnOf(g);
-    if (!g.pause) b += canPlay() || (turnOf(g) === myColor) ? `<div class="turn">${second ? '⚡ À toi : ton 2e coup !' : 'À toi de jouer !'}</div>` : `<div class="turn wait">Au tour de ${esc(nameOf(opp, g))}${second ? ' (2e coup)' : ''}…</div>`;
+    if (!g.pause) b += canPlay() || (turnOf(g) === myColor) ? `<div class="turn">${second ? '⚡ À toi : ton 2e coup !' : 'À toi de jouer !'}</div>` : endUnsure(g) ? `<div class="turn wait">⏳ Fin de partie ? Le téléphone de ${esc(nameOf(opp, g))} vérifie son secret…</div>` : `<div class="turn wait">Au tour de ${esc(nameOf(opp, g))}${second ? ' (2e coup)' : ''}…</div>`;
     if (g.drawOffer && g.drawOffer !== me) b += `<div class="banner"><div class="t">½ ${esc(nameOf(opp, g))} propose la nulle</div><button data-ans="draw-y">Accepter</button><button class="no" data-ans="draw-n">Refuser</button></div>`;
     if (g.drawOffer === me) b += `<div class="banner"><div class="t">½ Nulle proposée, en attente…</div></div>`;
     if (g.undoReq && g.undoReq !== me) b += `<div class="banner"><div class="t">↶ ${esc(nameOf(opp, g))} demande d'annuler son coup</div><button data-ans="undo-y">Accepter</button><button class="no" data-ans="undo-n">Refuser</button></div>`;
@@ -383,7 +402,7 @@ async function checkTimeout(color) {
 
 // Filet de sécurité : on relit la partie directement sur le serveur (toutes les 2 s quand on attend
 // l'adversaire ou la fin d'une pause). Si le temps réel a décroché, on récupère le coup et on relance la connexion.
-const sig = d => JSON.stringify([(d.moves || []).length, d.status, d.pause || null, d.resumeAt || null, d.hq || null, d.drawOffer || null, d.undoReq || null]);
+const sig = d => JSON.stringify([(d.moves || []).length, d.status, d.pause || null, d.resumeAt || null, d.hq || null, d.trap || null, d.booms || null, d.hqHit || null, d.drawOffer || null, d.undoReq || null]);
 let resyncing = false;
 async function resync(force = false) {
   if (!g || g.status === 'finished' || g.status === 'declined' || resyncing) return;
@@ -392,7 +411,7 @@ async function resync(force = false) {
   if (!force && Date.now() - lastResync < (waiting ? 2000 : 6000)) return;
   lastResync = Date.now(); resyncing = true;
   try {
-    const fresh = await backend.refresh(gamePath(gameId));
+    const fresh = unmask(await backend.refresh(gamePath(gameId)));
     if (!fresh || !g || fresh.id !== g.id || (fresh.moves || []).length < g.moves.length) return;
     if (sig(fresh) !== sig(g)) { onGame(fresh); backend.reconnect?.(); }
   } finally { resyncing = false; }
@@ -420,6 +439,11 @@ function onTick() {
 }
 
 function updateReview() {
+  const se = endEl?.querySelector('#secr'); const f = g && pickField(g);
+  if (se && f) {
+    const oc = myColor === 'w' ? 'b' : 'w'; const show = v => (!v ? '—' : v === '?' ? '…' : v);
+    se.innerHTML = `<p style="margin-top:-4px">${f === 'trap' ? `💣 Sa pièce piégée était en ${show(g.trap?.[oc])} au départ` : `👑 Sa dame cachée était le pion ${show(g.hq?.[oc])}`} · la tienne : ${show(g[f]?.[myColor])}</p>`;
+  }
   const el = endEl?.querySelector('#rvbox'); if (!el || !g) return;
   el.innerHTML = reviewHtml(g, endProg);
 }
@@ -431,10 +455,8 @@ function showEnd() {
   const winnerUid = r === 'V' ? state.user.uid : r === 'D' ? opp : null;
   const emoji = winnerUid ? (g.emojis?.[winnerUid] || (winnerUid === state.user.uid ? state.profile.emoji : profileOf(winnerUid)?.emoji) || '😎') : '🤝';
   const oppRematch = g.rematchId && state.games.find(x => x.id === g.rematchId && x.createdBy !== state.user.uid);
-  const oppCol = myColor === 'w' ? 'b' : 'w';
-  const hqInfo = g.mode === 'trap' && g.trap?.[oppCol] ? `<p style="margin-top:-4px">💣 Sa pièce piégée était en ${g.trap[oppCol]} au départ · la tienne : ${g.trap[myColor] || '—'}</p>` : g.mode === 'hidden-queen' && g.hq?.[oppCol] ? `<p style="margin-top:-4px">👑 Sa dame cachée était le pion ${g.hq[oppCol]} · la tienne : ${g.hq[myColor] || '—'}</p>` : '';
-  const m = openModal(`<div style="font-size:64px;line-height:1.1">${emoji}</div><h2>${title}</h2><p>${reason}${r === 'D' ? ` · ${esc(nameOf(opp, g))} te nargue` : ''}</p>${hqInfo}
-    <button class="btn" data-act="rematch">${oppRematch ? '🔁 Rejoindre la revanche' : '🔁 Revanche'}</button>
+  const m = openModal(`<div style="font-size:64px;line-height:1.1">${emoji}</div><h2>${title}</h2><p>${reason}${r === 'D' ? ` · ${esc(nameOf(opp, g))} te nargue` : ''}</p><div id="secr"></div>
+    ${g.tour ? `<button class="btn" data-act="tour">🏆 Voir le tournoi</button>` : ''}<button class="btn${g.tour ? ' ghost' : ''}" data-act="rematch">${oppRematch ? '🔁 Rejoindre la revanche' : '🔁 Revanche'}</button>
     ${g.mode || g.moves.length < 2 ? '' : '<div id="rvbox"></div><button class="btn green" data-act="analyse">🔍 Voir l\'analyse coup par coup</button>'}
     <button class="btn ghost" data-act="share">📤 Partager la partie</button>
     <button class="btn ghost" data-act="home">Retour au menu</button>`, {
@@ -450,10 +472,11 @@ function showEnd() {
         } else { const id = await rematch(fresh); toast('Revanche proposée !'); location.hash = `#/game/${id}`; }
       }
       if (a === 'analyse') location.hash = `#/analysis/${g.id}`;
+      if (a === 'tour') location.hash = `#/tour/${g.tour.id}`;
       if (a === 'home') location.hash = '#/';
     },
   });
-  m.el.classList.add('endm'); endEl = m.el;
+  m.el.classList.add('endm'); endEl = m.el; updateReview();
   if (!g.mode && g.moves.length >= 2) {
     updateReview();
     if (!g.analysis || g.analysis.v !== ANALYSIS_VERSION) analyzeGame(g, p => { endProg = p; updateReview(); }).catch(e => console.warn(e));

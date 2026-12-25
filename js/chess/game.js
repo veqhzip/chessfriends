@@ -161,13 +161,13 @@ export function chessFromMoves(moves, startFen = null) {
   return c;
 }
 
-export async function createGame(oppUid, tcId, { rematchOf = null, whiteUid = null, mode = null, inc = 0 } = {}) {
+export async function createGame(oppUid, tcId, { rematchOf = null, whiteUid = null, mode = null, inc = 0, tour = null, id = null, players = null } = {}) {
   const me = state.user.uid;
   const tc = TIME_CONTROLS.find(t => t.id === tcId) || TIME_CONTROLS[1];
   const white = whiteUid || (Math.random() < 0.5 ? me : oppUid);
   const black = white === me ? oppUid : me;
   const game = {
-    players: [me, oppUid], white, black, createdBy: me,
+    players: players || [me, oppUid], white, black, createdBy: me,
     names: { [me]: state.profile.pseudo, [oppUid]: nameOf(oppUid) },
     emojis: { [me]: state.profile.emoji || '😎' },
     status: 'invited', tc: { id: tc.id, label: tc.label + (tc.base && inc && !tc.perMove ? ` + ${inc / 1000} s` : ''), kind: tc.kind, base: tc.base, inc: tc.base && !tc.perMove ? inc : 0, perMove: !!tc.perMove },
@@ -182,6 +182,8 @@ export async function createGame(oppUid, tcId, { rematchOf = null, whiteUid = nu
     if (isVariant(mode)) { game.startFen = startFenFor(mode); game.fen = game.startFen; game.turn = 'w'; }
     if (mode === 'trap') game.trap = { w: null, b: null };
   }
+  if (tour) game.tour = tour;
+  if (id) { await backend.set(gamePath(id), game); return id; }
   return backend.add('games', game);
 }
 
@@ -200,12 +202,81 @@ export const pickField = g => (g.mode === 'hidden-queen' ? 'hq' : g.mode === 'tr
 export const needsPick = g => { const f = pickField(g); return !!f && g.status === 'active' && !(g[f]?.w && g[f]?.b); };
 export const isMyTurn = g => g.status === 'active' && !g.pause && !needsPick(g) && turnOf(g) === colorOf(g);
 
-// Choix secret du pion dame cachée. La pendule démarre quand les deux ont choisi.
+// ---------- Choix secrets (dame cachée, pièce piégée) ----------
+// Dans la partie, partagée avec l'adversaire, on n'écrit que « ? ». La vraie case est rangée dans une fiche
+// à part que seul son propriétaire peut lire (règles Firestore : seuls les « players » d'une fiche la lisent).
+// Tout est révélé à la fin de la partie.
+const secretKey = () => `cf_secrets_${state.user?.uid}`;
+let secrets = null, secretsFor = null;
+function mySecrets() {
+  if (!secrets || secretsFor !== state.user?.uid) {
+    secretsFor = state.user?.uid; try { secrets = JSON.parse(localStorage.getItem(secretKey()) || '{}'); } catch { secrets = {}; }
+  }
+  return secrets;
+}
+function keepSecret(gameId, sq) { mySecrets()[gameId] = sq; try { localStorage.setItem(secretKey(), JSON.stringify(secrets)); } catch {} }
+// Sépare les fiches secrètes des vraies parties.
+export function takeSecrets(list) {
+  const games = [];
+  for (const d of list) { if (d.kind === 'secret') { if (d.sq && mySecrets()[d.gameId] !== d.sq) keepSecret(d.gameId, d.sq); } else games.push(d); }
+  return games;
+}
+// Remet notre propre choix à la place du « ? » (celui de l'adversaire reste « ? »).
+export function unmask(g) {
+  const f = g && pickField(g); const col = f && colorOf(g);
+  if (!col || g[f]?.[col] !== '?') return g;
+  const sq = mySecrets()[g.id];
+  return sq ? { ...g, [f]: { ...g[f], [col]: sq } } : g;
+}
+// Partie terminée : chacun révèle son choix.
+const revealed = new Map(); // partie → dernier essai (on réessaie si l'écriture s'est perdue)
+export function revealSecrets() {
+  for (const g of state.games) {
+    const f = pickField(g); const col = f && g.status === 'finished' ? colorOf(g) : null;
+    if (!col || g[f]?.[col] !== '?' || Date.now() - (revealed.get(g.id) || 0) < 3000) continue;
+    const sq = mySecrets()[g.id]; if (!sq) continue;
+    revealed.set(g.id, Date.now());
+    backend.update(gamePath(g.id), { [`${f}.${col}`]: sq }).catch(e => console.warn(e)); setTimeout(revealSecrets, 3500);
+  }
+}
+// Ce que nous seuls savons sur les coups adverses : a-t-il pris notre pièce piégée / notre dame cachée ?
+function hiddenNews(g) {
+  const col = colorOf(g); const f = pickField(g); const out = {};
+  if (!f || !col || !g[f]?.[col] || g[f][col] === '?') return out;
+  if (f === 'trap') { for (const e of vState(g).events) if (e.type.startsWith('trap') && e.color !== col && !g.booms?.[e.ply]) out[`booms.${e.ply}`] = true; }
+  else { const e = replayGame(g.moves, g.hq, g.startFen).events.find(x => x.type === 'captured' && x.color === col); if (e && g.hqHit?.[col] !== e.ply) out[`hqHit.${col}`] = e.ply; }
+  return out;
+}
+// À notre tour : on annonce ces informations, et on termine la partie si elle est vraiment finie
+// (l'adversaire ne pouvait pas le savoir sans connaître notre secret).
+export async function settleHidden(g) {
+  const f = pickField(g); const col = colorOf(g);
+  if (!f || !col || g.status !== 'active' || g.pause || needsPick(g) || !g.moves.length || g[f][col] === '?' || turnOf(g) !== col) return;
+  const patch = hiddenNews(g); let end = null;
+  if (f === 'trap') { const rep = vState(g); end = vResult(rep.pos, g.mode, rep.repetition); if (Object.keys(patch).length) patch.fen = vToFen(rep.pos); }
+  else { const rep = replayGame(g.moves, g.hq, g.startFen); end = funEnd(rep.c, rep.hq); }
+  if (end) Object.assign(patch, { status: 'finished', result: end, finishedAt: now(), turnStart: null, drawOffer: null, undoReq: null });
+  if (!Object.keys(patch).length) return;
+  await backend.transact(gamePath(g.id), doc => (doc && doc.status === 'active' && (doc.moves || []).length === g.moves.length ? patch : null));
+}
+// Le dernier coup finit peut-être la partie, mais ça dépend du secret adverse.
+export function endUnsure(g) {
+  if (g.status !== 'active' || needsPick(g) || !g.moves.length || turnOf(g) === colorOf(g)) return false;
+  if (g.mode === 'trap') { const rep = vState(g); return !!rep.pos.unsure && !!vResult(rep.pos, g.mode, rep.repetition); }
+  if (g.mode === 'hidden-queen') { const rep = replayGame(g.moves, g.hq, g.startFen); return rep.hq[rep.c.turn()] === '?' && !rep.c.moves().length; }
+  return false;
+}
+
+// Choix secret. La pendule démarre quand les deux ont choisi.
 export async function pickHidden(g, sq) {
   const col = colorOf(g); const f = pickField(g); if (!col || !f || g[f]?.[col]) return;
+  // La fiche secrète d'abord : si elle ne passe pas, le choix n'est pas validé.
+  const me = state.user.uid;
+  await backend.set(`games/s_${g.id}_${col}`, { kind: 'secret', status: 'secret', players: [me, 'secret'], gameId: g.id, sq, createdAt: now() });
+  keepSecret(g.id, sq);
   await backend.transact(gamePath(g.id), doc => {
     if (!doc || doc[f]?.[col]) return null;
-    const patch = { [`${f}.${col}`]: sq };
+    const patch = { [`${f}.${col}`]: '?' };
     if (doc[f]?.[other(col)]) patch.turnStart = now(); // les deux ont choisi : la pendule démarre
     return patch;
   });
@@ -232,10 +303,12 @@ function endInfo(c) {
 function funEnd(c, hq) {
   const col = c.turn();
   const has = c.moves().length > 0 || revealMoves(c, hq[col], col).length > 0;
+  // Plus de coup visible, mais un de ses pions est peut-être la dame cachée : à son téléphone de trancher.
+  if (!has && hq[col] === '?' && c.board().some(row => row.some(p => p && p.type === 'p' && p.color === col))) return null;
   if (!has) return c.inCheck() ? { winner: other(col), reason: 'mat' } : { winner: 'draw', reason: 'pat' };
-  if (c.isInsufficientMaterial() && !hq.w && !hq.b) return { winner: 'draw', reason: 'matériel insuffisant' };
+  if (c.isInsufficientMaterial()) return { winner: 'draw', reason: 'matériel insuffisant' };
   if (c.isThreefoldRepetition()) return { winner: 'draw', reason: 'répétition' };
-  if (c.isDraw() && !c.isInsufficientMaterial()) return { winner: 'draw', reason: 'règle des 50 coups' };
+  if (c.isDraw()) return { winner: 'draw', reason: 'règle des 50 coups' };
   return null;
 }
 
@@ -260,9 +333,9 @@ export function prepareMove(g, from, to, promotion = 'q') {
 // Rejoue une partie de variante (moteur variants.js).
 const vCache = new Map();
 export function vState(g, moves = g.moves) {
-  const k = `${g.mode}|${g.startFen}|${g.trap?.w || ''}${g.trap?.b || ''}|${moves.join(',')}`;
+  const k = `${g.mode}|${g.startFen}|${g.trap?.w || ''}${g.trap?.b || ''}|${Object.keys(g.booms || {}).join()}|${moves.join(',')}`;
   let r = vCache.get(k);
-  if (!r) { r = vReplay(g.mode, g.startFen, moves, g.trap); vCache.set(k, r); if (vCache.size > 40) vCache.delete(vCache.keys().next().value); }
+  if (!r) { r = vReplay(g.mode, g.startFen, moves, g.trap, g.booms); vCache.set(k, r); if (vCache.size > 40) vCache.delete(vCache.keys().next().value); }
   return r;
 }
 // Couleur qui a joué chaque coup (le Double coup ne suit pas l'alternance blanc/noir).
@@ -293,6 +366,9 @@ function clockPatch(g, color, t, turnPasses, patch) {
   if (!g.tc.base) return true;
   const left = remaining(g, color, t);
   if (left <= 0) return false;
+  // Temps restant à chaque coup, en secondes (sert au bilan « manque de temps »).
+  const clk = (g.clk || []).slice(0, g.moves.length); while (clk.length < g.moves.length) clk.push(null);
+  patch.clk = [...clk, Math.round(left / 1000)];
   let v = !turnPasses ? left : g.tc.perMove ? g.tc.base : left + (g.tc.inc || 0); // partie longue : le temps repart à chaque coup ; sinon ajout par coup
   if (g.mode === 'roulette' && turnPasses && !g.tc.perMove) {
     const dd = (Math.floor(Math.random() * 10) + 1) * (Math.random() < .5 ? -1 : 1); // -10 à +10 s (jamais 0)
@@ -311,7 +387,8 @@ async function makeVariantMove(g, from, to, promotion) {
   const patch = { moves, fen: vToFen(rep.pos), turn: rep.pos.turn, lastMoveAt: t, drawOffer: null, undoReq: null };
   if (!clockPatch(g, color, t, rep.pos.turn !== color, patch)) { await finish(g, { winner: color === 'w' ? 'b' : 'w', reason: 'temps écoulé' }); return null; }
   patch.turnStart = t;
-  const end = vResult(rep.pos, g.mode, rep.repetition);
+  Object.assign(patch, hiddenNews(g));
+  const end = rep.pos.unsure ? null : vResult(rep.pos, g.mode, rep.repetition);
   if (end) Object.assign(patch, { status: 'finished', result: end, finishedAt: t, turnStart: null });
   return (await commitMove(g, moves, pm.token, patch)) ? pm : null;
 }
@@ -327,6 +404,7 @@ export async function makeMove(g, from, to, promotion = 'q') {
   patch.turnStart = t;
   let end = pm.king ? { winner: color, reason: 'roi capturé' } : g.mode === 'hidden-queen' ? funEnd(c, replayGame(moves, g.hq, g.startFen).hq) : endInfo(c);
   if (!end) end = modeWin(g, moves, c, color);
+  Object.assign(patch, hiddenNews(g));
   if (end) Object.assign(patch, { status: 'finished', result: end, finishedAt: t, turnStart: null });
   return (await commitMove(g, moves, pm.token, patch)) ? pm : null;
 }
@@ -377,6 +455,9 @@ export async function answerUndo(g, yes) {
     moves.splice(-(lastMover === reqColor ? 1 : 2));
     Object.assign(patch, { moves, fen: chessFromMoves(moves, g.startFen).fen() });
   }
+  if (g.clk) patch.clk = g.clk.slice(0, moves.length);
+  if (g.booms) patch.booms = Object.fromEntries(Object.entries(g.booms).filter(([k]) => +k < moves.length));
+  if (g.hqHit) patch.hqHit = Object.fromEntries(Object.entries(g.hqHit).filter(([, v]) => v < moves.length));
   // On garde les temps restants tels quels, on fige seulement le temps du joueur qui jouait.
   if (g.tc.base) { const tc = turnOf(g); patch[`clocks.${tc}`] = remaining(g, tc); }
   await backend.update(gamePath(g.id), patch);

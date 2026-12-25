@@ -46,6 +46,9 @@ export const DEMO_USERS = [
   { uid: 'demo-kylian', displayName: 'Kylian', photoURL: '' },
 ];
 
+// Une écriture à la fois entre tous les onglets, comme les transactions du vrai serveur.
+const locked = fn => (navigator.locks ? navigator.locks.request('cf_mock_db', fn) : fn());
+
 let authCb = null;
 export const mockBackend = {
   mode: 'local',
@@ -65,12 +68,13 @@ export const mockBackend = {
   async signOut() { sessionStorage.removeItem('cf_mock_uid'); this.user = null; authCb && authCb(null); },
   now() { return Date.now(); },
   async get(path) { const d = load()[path]; return d ? { id: path.split('/').pop(), ...clone(d) } : null; },
-  async set(path, data, opts = {}) { write(path, old => opts.merge && old ? Object.assign(old, clone(data)) : clone(data)); },
-  async update(path, patch) {
+  async set(path, data, opts = {}) { await locked(() => write(path, old => opts.merge && old ? Object.assign(old, clone(data)) : clone(data))); },
+  async update(path, patch) { await locked(() => this._update(path, patch)); },
+  _update(path, patch) {
     write(path, old => { if (!old) throw new Error('Document introuvable : ' + path); for (const [k, v] of Object.entries(patch)) deepSet(old, k, clone(v)); return old; });
   },
   async add(coll, data) { const id = Math.random().toString(36).slice(2, 12); await this.set(`${coll}/${id}`, data); return id; },
-  async del(path) { write(path, () => undefined); },
+  async del(path) { await locked(() => write(path, () => undefined)); },
   watch(path, cb) {
     if (!docListeners.has(path)) docListeners.set(path, new Set());
     docListeners.get(path).add(cb);
@@ -85,6 +89,6 @@ export const mockBackend = {
   async getQuery(coll, field, op, value) { return new Promise(r => runQuery({ coll, field, op, value, cb: r })); },
   async refresh(path) { return this.get(path); },
   reconnect() { return Promise.resolve(); },
-  async transact(path, fn) { const d = await this.get(path); const patch = fn(d); if (patch) await this.update(path, patch); return patch; },
+  async transact(path, fn) { return locked(async () => { const d = await this.get(path); const patch = fn(d); if (patch) this._update(path, patch); return patch; }); },
   arrayUnion: (...v) => ({ __arrayUnion: v }),
 };

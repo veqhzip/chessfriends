@@ -1,6 +1,7 @@
 import { initBackend, backend, usingFirebase } from './backend/index.js';
 import { state, emit, ensureProfile, applyTheme, settings, esc, APP_VERSION } from './state.js';
-import { pauseGame, colorOf } from './chess/game.js';
+import { pauseGame, colorOf, takeSecrets, revealSecrets } from './chess/game.js';
+import { reportTours, myTours } from './chess/tour.js';
 import { DEMO_USERS } from './backend/mock.js';
 import { maybeAnalyzeInBackground } from './chess/analysis.js';
 
@@ -16,6 +17,8 @@ import { rateGames } from './chess/elo.js';
 import { applyCustomLines } from './chess/openings.js';
 import * as trainer from './screens/trainer.js';
 import * as stats from './screens/stats.js';
+import * as tour from './screens/tour.js';
+import * as weak from './screens/weak.js';
 import * as settingsScreen from './screens/settings.js';
 import * as onboarding from './screens/onboarding.js';
 
@@ -38,6 +41,9 @@ const ROUTES = [
   [/^\/duel\/(.+)$/, stats, 'stats', 'duel'],
   [/^\/brilliants$/, stats, 'stats', 'brilliants'],
   [/^\/brilliant\/([^/]+)\/(\d+)$/, stats, 'stats', 'brilliant'],
+  [/^\/weak$/, weak, 'stats'],
+  [/^\/tours$/, tour, 'home'],
+  [/^\/tour\/([^/]+)$/, tour, 'home', 'one'],
   [/^\/settings$/, settingsScreen, 'settings'],
 ];
 
@@ -101,10 +107,10 @@ function loginScreen(err = '') {
 let unsubs = [];
 const friendSubs = new Map();
 function watchFriends() {
-  const ids = new Set([...(state.profile.friends || []), ...state.games.flatMap(g => g.players)]);
+  const ids = new Set([...(state.profile.friends || []), ...state.games.flatMap(g => g.players), ...myTours().flatMap(t => t.players)]);
   ids.delete(state.user.uid);
   for (const id of ids) if (!friendSubs.has(id)) {
-    friendSubs.set(id, backend.watch(`users/${id}`, p => { if (p) { state.profiles[id] = p; emit(); } }));
+    friendSubs.set(id, backend.watch(`users/${id}`, p => { if (p) { const nb = Object.keys(p.tours || {}).length; const had = Object.keys(state.profiles[id]?.tours || {}).length; state.profiles[id] = p; if (nb !== had || !had) setTimeout(watchFriends, 0); emit(); } }));
   }
 }
 
@@ -152,8 +158,8 @@ async function start() {
       if (first) { first = false; route(); } else emit();
     }));
     unsubs.push(backend.watchQuery('games', 'players', 'array-contains', user.uid, list => {
-      state.games = list; state.gamesLoaded = true; watchFriends(); emit();
-      maybeAnalyzeInBackground(); rateGames();
+      state.games = takeSecrets(list); state.gamesLoaded = true; watchFriends(); emit();
+      maybeAnalyzeInBackground(); rateGames(); reportTours(); revealSecrets();
     }));
     if (keep) watchFriends();
   });

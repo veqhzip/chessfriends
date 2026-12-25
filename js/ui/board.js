@@ -1,6 +1,7 @@
 // Échiquier interactif : toucher-toucher ou glisser-déposer.
 import { Chess } from '../lib/chess.js';
 import { settings } from '../state.js';
+import { premoveMoves } from '../chess/variants.js';
 
 const FILES = 'abcdefgh';
 
@@ -46,10 +47,11 @@ export class Board {
   }
 
   // Pendant le tour adverse (premove), on calcule les coups comme si c'était à nous de jouer.
-  isPremoving() { const { premovable, fen, vpos } = this.state; return !vpos && !!premovable && fen.split(' ')[1] !== premovable; }
+  isPremoving() { const { premovable, fen, vpos } = this.state; return !!premovable && (vpos ? vpos.turn : fen.split(' ')[1]) !== premovable; }
   // Variantes : la position et les coups légaux sont fournis par l'écran (moteur variants.js).
   vPiece(sq) { const x = this.state.vpos.b[FILES.indexOf(sq[0]) + (+sq[1] - 1) * 8]; return x ? { type: x.t, color: x.c } : null; }
   legalFrom(sq) {
+    if (this.state.vpos && this.isPremoving()) return premoveMoves(this.state.vpos.b, sq, this.state.vmode);
     if (this.state.vpos) { const seen = new Set(); return (this.state.vmoves || []).filter(m => m.from === sq && !seen.has(m.to) && seen.add(m.to)); }
     let fen = this.state.fen;
     if (this.isPremoving()) return premoveDests(fen, sq);
@@ -60,7 +62,7 @@ export class Board {
   }
   canMove(sq) {
     const { movable, premovable, fen, vpos } = this.state;
-    if (vpos) { const p = this.vPiece(sq); return !!movable && !!p && p.color === movable && vpos.turn === movable; }
+    if (vpos) { const p = this.vPiece(sq); if (movable) return !!p && p.color === movable && vpos.turn === movable; return this.isPremoving() && !!p && p.color === premovable; }
     const c = new Chess(fen); const p = c.get(sq);
     if (movable) return p && p.color === movable && c.turn() === movable;
     if (this.isPremoving()) return p && p.color === premovable;

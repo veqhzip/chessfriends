@@ -1,7 +1,7 @@
 // Service worker ChessFriends (fichier généré par tools/build_sw.py — ne pas modifier sw.js à la main).
 // Code de l'appli : gardé sur le téléphone et servi instantanément ; une nouvelle version est téléchargée
 // en arrière-plan puis appliquée. Moteur, pièces, sons, icônes et Firebase : téléchargés une seule fois.
-const VERSION = '9c94965b4f1e';
+const VERSION = '6ffe1b9f6cf9';
 const CODE = 'cf-code-' + VERSION;
 const ASSETS = 'cf-assets-v1';
 const PRECACHE = [
@@ -18,7 +18,10 @@ const PRECACHE = [
   'js/chess/game.js',
   'js/chess/openings.js',
   'js/chess/progress.js',
+  'js/chess/theory.js',
+  'js/chess/tour.js',
   'js/chess/variants.js',
+  'js/chess/weak.js',
   'js/config.js',
   'js/lib/chess.js',
   'js/screens/analysis.js',
@@ -31,7 +34,9 @@ const PRECACHE = [
   'js/screens/puzzles.js',
   'js/screens/settings.js',
   'js/screens/stats.js',
+  'js/screens/tour.js',
   'js/screens/trainer.js',
+  'js/screens/weak.js',
   'js/state.js',
   'js/ui/board.js',
   'js/ui/modal.js',

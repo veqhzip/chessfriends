@@ -2,6 +2,8 @@ import { backend } from '../backend/index.js';
 import { state, esc, avatar, nameOf, TIME_CONTROLS, TC_ICON, toast, profileOf } from '../state.js';
 import { createGame, acceptGame, declineGame, colorOf, opponentOf, isMyTurn, duelStats, streakText, FUN_MODES, FUN_BY_ID } from '../chess/game.js';
 import { openModal } from '../ui/modal.js';
+import { myTours, standings } from '../chess/tour.js';
+import { tourCard, bindTourCards } from './tour.js';
 import { play } from '../ui/sounds.js';
 
 let root = null; let lastInvites = null;
@@ -23,6 +25,7 @@ function draw() {
   if (lastInvites !== null && invites && invites !== lastInvites) play('notify');
   lastInvites = invites;
 
+  const tours = myTours().filter(t => !standings(t).over);
   root.innerHTML = `
   <div class="top"><div class="logo">Chess<span>Friends</span> <img src="icons/chessfriends-icon-192.png" style="width:30px;height:30px;border-radius:8px;vertical-align:-6px"></div>
     <a href="#/settings">${avatar(me, 44)}</a></div>
@@ -31,6 +34,10 @@ function draw() {
   <button class="big alt" id="bot"><div class="ic">🤖</div><div><b>Jouer contre l'ordi</b><small>Stockfish, 8 niveaux · pas besoin de pote</small></div></button>
   <div class="sec">Parties en cours</div>
   ${live.length ? live.map(gameCard).join('') : state.gamesLoaded === false ? '<div class="skel"></div>' : `<div class="empty">Aucune partie en cours. Lance un duel !</div>`}
+  <div class="sec">Tournois</div>
+  ${tours.map(tourCard).join('')}
+  <div class="card" id="tours" style="cursor:pointer"><div class="pic" style="width:42px;height:42px;background:#f59e0b;font-size:21px">${tours.length ? '+' : '🏆'}</div>
+    <div class="t"><b>${tours.length ? 'Tous les tournois' : 'Tournoi entre potes'}</b><small>${tours.length ? 'En créer un, revoir les anciens' : 'Mini-championnat à 3 ou plus'}</small></div></div>
   <div class="sec">Mes duels</div>
   ${friends().map(duelCard).join('')}
   <div class="card" id="add" style="cursor:pointer"><div class="pic" style="width:42px;height:42px;background:var(--green);font-size:24px">+</div>
@@ -38,6 +45,7 @@ function draw() {
 
   root.querySelector('#new').onclick = () => newGameDialog();
   root.querySelector('#bot').onclick = () => location.hash = '#/bot';
+  root.querySelector('#tours').onclick = () => location.hash = '#/tours'; bindTourCards(root);
   root.querySelector('#add').onclick = addFriendDialog;
   root.querySelectorAll('[data-open]').forEach(b => b.onclick = () => location.hash = `#/game/${b.dataset.open}`);
   root.querySelectorAll('[data-accept]').forEach(b => b.onclick = async e => {
@@ -59,7 +67,7 @@ function gameCard(g) {
       : `<button class="pill blue" data-accept="${g.id}">Rejoindre</button><button class="pill grey" data-decline="${g.id}" style="margin-left:4px">✕</button>`;
   } else if (g.pause) right = `<span class="pill yellow"><span class="pzi"></span> Pause</span>`;
   else right = isMyTurn(g) ? `<span class="pill">À toi !</span>` : `<span class="pill grey">Son tour</span>`;
-  const fm = g.mode ? `${FUN_BY_ID[g.mode].icon} ${FUN_BY_ID[g.mode].name} · ` : '';
+  const fm = g.tour ? '🏆 Tournoi · ' : g.mode ? `${FUN_BY_ID[g.mode].icon} ${FUN_BY_ID[g.mode].name} · ` : '';
   const sub = g.status === 'invited' && g.createdBy !== state.user.uid ? `${fm}${TC_ICON[g.tc.kind]} ${g.tc.label} · t'invite` : `${fm}${TC_ICON[g.tc.kind]} ${g.tc.label} · ${col}`;
   return `<div class="card" ${g.status === 'active' ? `data-open="${g.id}" style="cursor:pointer"` : ''}>${avatar(p || { pseudo: nameOf(opp, g) })}
     <div class="t"><b>${esc(nameOf(opp, g))}</b><small>${sub}</small></div><div style="display:flex">${right}</div></div>`;
